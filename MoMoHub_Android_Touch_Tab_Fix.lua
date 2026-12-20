@@ -1,0 +1,524 @@
+--[[
+    MOMO HUB - DISPLAY REPAIR
+    Client-side UI only. Automation/game remotes are not included.
+]]
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local function reportError(message)
+    warn("[MoMo Hub] " .. tostring(message))
+    pcall(function()
+        local player = Players.LocalPlayer
+        if not player then return end
+        local pg = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 5)
+        if not pg then return end
+        local oldError = pg:FindFirstChild("MoMoHubError")
+        if oldError then oldError:Destroy() end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "MoMoHubError"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.DisplayOrder = 1000000
+        sg.Parent = pg
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(1, -20, 0, 120)
+        label.Position = UDim2.new(0, 10, 0, 35)
+        label.BackgroundColor3 = Color3.fromRGB(90, 15, 35)
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.TextWrapped = true
+        label.TextSize = 14
+        label.Font = Enum.Font.GothamBold
+        label.Text = "MoMo Hub không khởi tạo được:\n" .. tostring(message)
+        label.Parent = sg
+        Instance.new("UICorner", label).CornerRadius = UDim.new(0, 10)
+    end)
+end
+
+local ok, err = xpcall(function()
+    local player = Players.LocalPlayer
+    if not player then error("Không tìm thấy LocalPlayer. Hãy chạy script ở client trong game.") end
+
+    local playerGui = player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 15)
+    if not playerGui then error("Không tìm thấy PlayerGui.") end
+
+    local old = playerGui:FindFirstChild("MoMoHub")
+    if old then old:Destroy() end
+    local oldError = playerGui:FindFirstChild("MoMoHubError")
+    if oldError then oldError:Destroy() end
+
+    local PINK = Color3.fromRGB(205, 25, 125)
+    local DARK = Color3.fromRGB(39, 12, 31)
+    local SIDE = Color3.fromRGB(54, 17, 43)
+    local PANEL = Color3.fromRGB(76, 24, 59)
+    local WHITE = Color3.fromRGB(255, 255, 255)
+    local MUTED = Color3.fromRGB(225, 184, 211)
+    local OFF = Color3.fromRGB(105, 67, 91)
+
+    local function make(className, props, parent)
+        local obj = Instance.new(className)
+        for k, v in pairs(props or {}) do
+            obj[k] = v
+        end
+        obj.Parent = parent
+        return obj
+    end
+
+    local function corner(obj, radius)
+        make("UICorner", {CornerRadius = UDim.new(0, radius or 9)}, obj)
+    end
+
+    local gui = make("ScreenGui", {
+        Name = "MoMoHub",
+        ResetOnSpawn = false,
+        IgnoreGuiInset = true,
+        DisplayOrder = 1000000,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        Enabled = true
+    }, playerGui)
+
+    local window = make("Frame", {
+        Name = "MainWindow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(620, 500),
+        BackgroundColor3 = DARK,
+        BorderSizePixel = 0,
+        Visible = true,
+        ClipsDescendants = true
+    }, gui)
+    corner(window, 14)
+
+    local scale = make("UIScale", {Scale = 1}, window)
+    local function resize()
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local viewport = camera.ViewportSize
+        local sx = math.max(0.35, (viewport.X - 20) / 620)
+        local sy = math.max(0.35, (viewport.Y - 30) / 500)
+        scale.Scale = math.min(1, sx, sy)
+    end
+    resize()
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(resize)
+    end
+    workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(resize)
+
+    local header = make("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, 48),
+        BackgroundColor3 = PINK,
+        BorderSizePixel = 0
+    }, window)
+    corner(header, 14)
+    make("Frame", {
+        Position = UDim2.new(0, 0, 1, -14),
+        Size = UDim2.new(1, 0, 0, 14),
+        BackgroundColor3 = PINK,
+        BorderSizePixel = 0
+    }, header)
+
+    local logo = make("TextLabel", {
+        Position = UDim2.fromOffset(10, 8),
+        Size = UDim2.fromOffset(32, 32),
+        BackgroundColor3 = WHITE,
+        Text = "M",
+        TextColor3 = PINK,
+        Font = Enum.Font.GothamBlack,
+        TextSize = 20
+    }, header)
+    corner(logo, 8)
+
+    make("TextLabel", {
+        Position = UDim2.fromOffset(52, 5),
+        Size = UDim2.new(1, -145, 0, 23),
+        BackgroundTransparency = 1,
+        Text = "MoMo Hub",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, header)
+    make("TextLabel", {
+        Position = UDim2.fromOffset(52, 26),
+        Size = UDim2.new(1, -145, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "HEAVYWEIGHT FISHING  |  UI",
+        TextColor3 = MUTED,
+        Font = Enum.Font.Gotham,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, header)
+
+    local function headerButton(text, offset, color)
+        local b = make("TextButton", {
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, offset, 0, 9),
+            Size = UDim2.fromOffset(30, 29),
+            BackgroundColor3 = color,
+            Text = text,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 16,
+            AutoButtonColor = true
+        }, header)
+        corner(b, 7)
+        return b
+    end
+    local minimize = headerButton("-", -72, DARK)
+    local close = headerButton("X", -36, Color3.fromRGB(130, 20, 70))
+
+    local sidebar = make("Frame", {
+        Position = UDim2.fromOffset(0, 48),
+        Size = UDim2.new(0, 154, 1, -48),
+        BackgroundColor3 = SIDE,
+        BorderSizePixel = 0,
+        Active = false,
+        ZIndex = 25
+    }, window)
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 10),
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8)
+    }, sidebar)
+    make("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, sidebar)
+
+    local content = make("Frame", {
+        Position = UDim2.fromOffset(154, 48),
+        Size = UDim2.new(1, -154, 1, -48),
+        BackgroundTransparency = 1,
+        ZIndex = 1
+    }, window)
+
+    local pages, navButtons = {}, {}
+    local function switchPage(name)
+        for n, page in pairs(pages) do page.Visible = (n == name) end
+        for n, button in pairs(navButtons) do
+            button.BackgroundTransparency = (n == name) and 0.08 or 0.72
+        end
+    end
+
+    local function page(name, order)
+        local nav = make("TextButton", {
+            Name = "Nav_" .. name,
+            Size = UDim2.new(1, 0, 0, 44),
+            BackgroundColor3 = PINK,
+            BackgroundTransparency = 0.72,
+            Text = "  " .. name,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 14,
+            Active = true,
+            Selectable = true,
+            ZIndex = 30,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            LayoutOrder = order,
+            AutoButtonColor = true
+        }, sidebar)
+        corner(nav, 7)
+
+        local body = make("ScrollingFrame", {
+            Name = "Page_" .. name,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = MUTED,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            Visible = false
+        }, content)
+        make("UIPadding", {
+            PaddingTop = UDim.new(0, 10),
+            PaddingLeft = UDim.new(0, 10),
+            PaddingRight = UDim.new(0, 10),
+            PaddingBottom = UDim.new(0, 10)
+        }, body)
+        make("UIListLayout", {
+            Padding = UDim.new(0, 7),
+            SortOrder = Enum.SortOrder.LayoutOrder
+        }, body)
+        pages[name], navButtons[name] = body, nav
+        -- Android touch: switch as soon as the finger touches the tab.
+        -- Activated remains as a fallback for mouse, keyboard and gamepad.
+        -- Switching to the same page twice is harmless.
+        nav.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch then
+                switchPage(name)
+            end
+        end)
+        nav.Activated:Connect(function()
+            switchPage(name)
+        end)
+        return body
+    end
+
+    local function heading(parent, text)
+        return make("TextLabel", {
+            Size = UDim2.new(1, 0, 0, 22),
+            BackgroundTransparency = 1,
+            Text = text,
+            TextColor3 = MUTED,
+            Font = Enum.Font.GothamBold,
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, parent)
+    end
+
+    local function card(parent, title, description, height)
+        local box = make("Frame", {
+            Size = UDim2.new(1, 0, 0, height or 72),
+            BackgroundColor3 = PANEL,
+            BorderSizePixel = 0
+        }, parent)
+        corner(box, 9)
+        make("TextLabel", {
+            Position = UDim2.fromOffset(11, 7),
+            Size = UDim2.new(1, -22, 0, 22),
+            BackgroundTransparency = 1,
+            Text = title,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, box)
+        make("TextLabel", {
+            Position = UDim2.fromOffset(11, 30),
+            Size = UDim2.new(1, -22, 1, -35),
+            BackgroundTransparency = 1,
+            Text = description,
+            TextColor3 = MUTED,
+            Font = Enum.Font.Gotham,
+            TextSize = 10,
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, box)
+        return box
+    end
+
+    local states = {}
+    local function toggle(parent, title, key)
+        local row = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 40),
+            BackgroundColor3 = PANEL,
+            BorderSizePixel = 0
+        }, parent)
+        corner(row, 8)
+        make("TextLabel", {
+            Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.new(1, -70, 1, 0),
+            BackgroundTransparency = 1,
+            Text = title,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, row)
+        local button = make("TextButton", {
+            Position = UDim2.new(1, -49, 0.5, -11),
+            Size = UDim2.fromOffset(39, 22),
+            BackgroundColor3 = OFF,
+            Text = "",
+            AutoButtonColor = false
+        }, row)
+        corner(button, 11)
+        local knob = make("Frame", {
+            Position = UDim2.fromOffset(3, 3),
+            Size = UDim2.fromOffset(16, 16),
+            BackgroundColor3 = WHITE,
+            BorderSizePixel = 0
+        }, button)
+        corner(knob, 8)
+        states[key] = false
+        button.Activated:Connect(function()
+            states[key] = not states[key]
+            TweenService:Create(button, TweenInfo.new(0.12), {
+                BackgroundColor3 = states[key] and PINK or OFF
+            }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.12), {
+                Position = states[key] and UDim2.fromOffset(20, 3) or UDim2.fromOffset(3, 3)
+            }):Play()
+        end)
+    end
+
+    local function action(parent, text, callback)
+        local b = make("TextButton", {
+            Size = UDim2.new(1, 0, 0, 38),
+            BackgroundColor3 = PANEL,
+            Text = text,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 11,
+            AutoButtonColor = true
+        }, parent)
+        corner(b, 8)
+        b.Activated:Connect(callback)
+        return b
+    end
+
+    local home = page("Trang chủ", 1)
+    local main = page("Chính", 2)
+    local teleport = page("Dịch chuyển", 3)
+    local shop = page("Cửa hàng", 4)
+    local upgrade = page("Nâng cấp", 5)
+    local about = page("Khác", 6)
+    local settings = page("Cài đặt", 7)
+
+    card(home, "Xin chào, " .. player.DisplayName,
+        "MoMo Hub đã mở thành công. Chọn chức năng ở thanh bên trái.", 75)
+    heading(home, "TRẠNG THÁI")
+    card(home, "Giao diện hoạt động",
+        "Nếu bạn nhìn thấy cửa sổ này, phần hiển thị đã khởi tạo.", 60)
+
+    heading(main, "CHỌN KỸ NĂNG")
+    card(main, "Chọn kỹ năng                         4 đã chọn", "Z       X       C       V", 58)
+    heading(main, "BOSS")
+    local bossDrop = make("TextButton", {
+        Size = UDim2.new(1, 0, 0, 48),
+        BackgroundColor3 = PANEL,
+        Text = "  Chọn chế độ Boss                              ﹀",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamMedium,
+        TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        AutoButtonColor = true
+    }, main)
+    corner(bossDrop, 10)
+    local bossChoice = 0
+    bossDrop.Activated:Connect(function()
+        bossChoice = (bossChoice % 2) + 1
+        bossDrop.Text = bossChoice == 1 and "  Boss 1 đã chọn" or "  Boss 2 đã chọn"
+    end)
+    heading(main, "CÔNG TẮC GIAO DIỆN")
+    toggle(main, "Tự động câu cá (UI)", "AutoFish")
+    toggle(main, "Tự động Boss 1 (UI)", "AutoBoss1")
+    toggle(main, "Tự động Boss 2 (UI)", "AutoBoss2")
+    toggle(main, "Tự động nhận quà (UI)", "AutoClaim")
+    card(main, "Chọn kỹ năng", "Các nút kỹ năng ở bản này chỉ là lựa chọn giao diện, chưa gửi lệnh vào game.", 58)
+    local skillFrame = make("Frame", {
+        Size = UDim2.new(1, 0, 0, 42),
+        BackgroundTransparency = 1
+    }, main)
+    local selected = {Z = true, X = true, C = true, V = true}
+    for i, key in ipairs({"Z", "X", "C", "V"}) do
+        local b = make("TextButton", {
+            Position = UDim2.fromOffset((i - 1) * 48, 3),
+            Size = UDim2.fromOffset(42, 32),
+            BackgroundColor3 = PINK,
+            Text = key,
+            TextColor3 = WHITE,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13
+        }, skillFrame)
+        corner(b, 7)
+        b.Activated:Connect(function()
+            selected[key] = not selected[key]
+            b.BackgroundColor3 = selected[key] and PINK or OFF
+        end)
+    end
+
+    local savedPosition
+    heading(teleport, "VỊ TRÍ NHÂN VẬT")
+    action(teleport, "Lưu vị trí hiện tại", function()
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if root then savedPosition = root.CFrame end
+    end)
+    action(teleport, "Trở về vị trí đã lưu", function()
+        local character = player.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if root and savedPosition then root.CFrame = savedPosition end
+    end)
+    card(teleport, "Lưu ý", "Tính năng vị trí chỉ tác động phía client và có thể bị máy chủ trò chơi ghi đè.", 58)
+
+    heading(shop, "CỬA HÀNG")
+    card(shop, "Chưa kết nối", "Chưa có API cửa hàng được cung cấp cho giao diện này.", 65)
+
+    local floating
+    heading(settings, "CÀI ĐẶT")
+    action(settings, "Về Trang chủ", function() switchPage("Trang chủ") end)
+    action(settings, "Đóng giao diện", function()
+        window.Visible = false
+        floating.Visible = true
+    end)
+
+    heading(upgrade, "NÂNG CẤP")
+    card(upgrade, "Khu vực nâng cấp", "Chưa có chức năng nâng cấp được kết nối trong bản UI này.", 68)
+
+    heading(about, "THÔNG TIN")
+    card(about, "MoMo Hub - Display Repair",
+        "Bản sửa tập trung vào khởi tạo và hiển thị menu. Không cần IsAdmin, HubServer hoặc RemoteEvent.", 75)
+
+    floating = make("TextButton", {
+        Name = "FloatingMoMo",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 12, 0.55, 0),
+        Size = UDim2.fromOffset(58, 58),
+        BackgroundColor3 = PINK,
+        Text = "MoMo",
+        TextColor3 = WHITE,
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        Visible = false,
+        ZIndex = 50
+    }, gui)
+    corner(floating, 29)
+
+    local function showWindow()
+        window.Visible = true
+        floating.Visible = false
+    end
+    local function hideWindow()
+        window.Visible = false
+        floating.Visible = true
+    end
+    minimize.Activated:Connect(hideWindow)
+    close.Activated:Connect(hideWindow)
+    floating.Activated:Connect(showWindow)
+
+    -- Drag the title bar on mouse or touch.
+    local dragging, dragInput, dragStart, startPosition
+    header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = window.Position
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            window.Position = UDim2.new(
+                startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+            )
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            dragInput = nil
+        end
+    end)
+
+    switchPage("Trang chủ")
+    gui.Enabled = true
+    window.Visible = true
+    floating.Visible = false
+    print("[MoMo Hub] MENU DISPLAYED")
+end, function(message)
+    return debug.traceback(tostring(message), 2)
+end)
+
+if not ok then
+    reportError(err)
+end
