@@ -1132,54 +1132,50 @@ local function dumpFishingGui()
     return txt
 end
 
-local function findCatchObjects(pg)
-    local P = getgenv and getgenv().MoMoCatchPaths
-    if P and P.bar and P.fish then
-        return byPath(pg, P.bar), byPath(pg, P.fish)
-    end
-    local root = byPath(pg, "MainGui.Fishing")
-    if not root then return end
-    local bar, fish
-    for _, d in ipairs(root:GetDescendants()) do
-        if d:IsA("GuiObject") and d.Visible then
-            local n = d.Name:lower()
-            if not (n:find("hp") or n:find("progress") or n:find("value") or n:find("title")
-                or n:find("text") or n:find("boss")) then
-                if not fish and (n:find("fish") or n:find("target") or n:find("marker") or n:find("arrow")) then
-                    fish = d
-                elseif not bar and (n:find("catch") or n:find("zone") or n:find("player") or n:find("hook")
-                    or n == "bar" or n:find("slider")) then
-                    bar = d
-                end
-            end
-        end
-    end
-    return bar, fish
+-- Cau truc that (tu dump):
+--   MainGui.Fishing.BarFrame.Bar            = dau xanh duong (di chuyen), vung xanh la nam giua BarFrame
+--   MainGui.Fishing.BossFightBar.Bar/Hitbox = khi danh boss (Bar phai nam trong Hitbox)
+local VIM = game:GetService("VirtualInputManager")
+local holding = false
+local function setHold(h)
+    if h == holding then return end
+    holding = h
+    local cam = workspace.CurrentCamera
+    local x, y = cam.ViewportSize.X / 2, cam.ViewportSize.Y * 0.75
+    local ok = pcall(function()
+        if h then (mouse1press or function() error() end)() else (mouse1release or function() error() end)() end
+    end)
+    if not ok then pcall(function() VIM:SendMouseButtonEvent(x, y, 0, h, game, 0) end) end
+end
+
+-- Dau (Bar) o ben TRAI tam -> giu hay tha? Mac dinh: giu = dau di sang PHAI.
+-- Neu chay nguoc (dau bay ve phia sai) thi doi Hub.Settings.LockInvert = true
+local lastRel = 0.5
+local function lockStep()
+    local pg = Players.LocalPlayer:FindFirstChild("PlayerGui")
+    local fg = pg and byPath(pg, "MainGui.Fishing")
+    local bf = fg and fg:FindFirstChild("BarFrame")
+    local bar = bf and bf:FindFirstChild("Bar")
+    if not (bar and bf.Visible) then setHold(false) return end
+    local rel = (bar.AbsolutePosition.X + bar.AbsoluteSize.X / 2 - bf.AbsolutePosition.X) / bf.AbsoluteSize.X
+    local vel = rel - lastRel
+    lastRel = rel
+    -- PD: sai so + toc do (de khong vot qua tam)
+    local u = (0.5 - rel) * 1.0 - vel * 6
+    local wantRight = u > 0
+    if Hub.Settings.LockInvert then wantRight = not wantRight end
+    setHold(wantRight)
 end
 
 local function setLockCatchBar(on)
     if lockConn then lockConn:Disconnect() lockConn = nil end
+    setHold(false)
     if not on then return end
-    lockConn = RunService.RenderStepped:Connect(function()
-        local pg = Players.LocalPlayer:FindFirstChild("PlayerGui")
-        if not pg then return end
-        local bar, fish = findCatchObjects(pg)
-        if not (bar and fish and bar.Parent and bar.Parent:IsA("GuiObject")) then return end
-        local par = bar.Parent
-        local horizontal = par.AbsoluteSize.X >= par.AbsoluteSize.Y
-        local fc = fish.AbsolutePosition + fish.AbsoluteSize / 2        -- tam con ca (toa do man hinh)
-        local rel = fc - par.AbsolutePosition                            -- tam con ca trong parent
-        local ap, sz = bar.AnchorPoint, bar.AbsoluteSize
-        local cur = bar.Position
-        if horizontal then
-            bar.Position = UDim2.new(0, rel.X - sz.X / 2 + ap.X * sz.X, cur.Y.Scale, cur.Y.Offset)
-        else
-            bar.Position = UDim2.new(cur.X.Scale, cur.X.Offset, 0, rel.Y - sz.Y / 2 + ap.Y * sz.Y)
-        end
-    end)
+    lockConn = RunService.RenderStepped:Connect(lockStep)
 end
 
 Toggle(fishing, "Lock Catch Bar", false, "LockCatchBar", setLockCatchBar)
+Toggle(fishing, "Lock Catch Bar: Dao nguoc (neu dau bay sai huong)", false, "LockInvert")
 ButtonRow(fishing, "Dump Fishing GUI (copy)", "Run", function() dumpFishingGui() end)
 Toggle(fishing, "Auto Cast", true, "AutoCast", function(v) --[[ TODO ]] end)
 Toggle(fishing, "Auto Farm Boss", false, "AutoFarmBoss", function(v) end)
