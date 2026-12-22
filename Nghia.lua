@@ -160,9 +160,12 @@ do
 			return ok and asset or nil
 		end
 		local function newSound(asset, speed)
-			return make("Sound", { SoundId = asset or "rbxasset://sounds/electronicpingshort.wav",
-				Volume = 0.6, PlaybackSpeed = asset and 1 or speed }, gui)
+			-- đặt trong SoundService: nhiều máy không phát được tiếng nằm trong giao diện ẩn
+			local snd = make("Sound", { Name = "MoMoHubSound", SoundId = asset or "rbxasset://sounds/electronicpingshort.wav",
+				Volume = 2, PlaybackSpeed = asset and 1 or speed }, game:GetService("SoundService"))
+			return snd
 		end
+		local backupSound = newSound(nil, 1.4)
 		local openSound = newSound(loadSound("mo_menu.mp3", table.concat({
 "SUQzBAAAAAABIlRYWFgAAAASAAADbWFqb3JfYnJhbmQAbXA0MgBUWFhYAAAAEQAAA21pbm9yX3ZlcnNpb24AMABUWFhYAAAAHAAAA2NvbXBhdGlibGVfYnJhbmRzAGlzb21tcDQyAFRYWFgAAAAYAAADY29tLmFuZHJvaWQudmVyc2lvbgAxMwBUU1NFAAAADwAAA0xh",
 "dmY2MC4xNi4xMDAAAAAAAAAAAAAAAP/7WMAAAAAAAAAAAAAAAAAAAAAAAEluZm8AAAAPAAAAKgAAMGAACwsRERcXFx0dIyMpKSkvLzU1NTs7QUFHR0dNTVNTWVlZX19lZWVra3Fxd3d3fX2CgoiIiI6OlJSUmpqgoKampqyssrKyuLi+vsTExMrK0NDW1tbc3OLi4ujo",
@@ -269,13 +272,10 @@ do
 			local v = camera.ViewportSize
 			local base = math.min(1, (v.X - 20) / 560, (v.Y - 20) / 360)
 			pcall(function()
-				local snd = opened and openSound or closeSound
-				-- file tiếng chưa nạp được thì chuyển sang tiếng có sẵn của Roblox
-				if not snd.IsLoaded then
-					snd.SoundId = "rbxasset://sounds/electronicpingshort.wav"
-					snd.PlaybackSpeed = opened and 1.5 or 0.9
-				end
-				snd:Play()
+				-- chưa nạp được tiếng "hi" thì phát tiếng "ting" dự phòng
+				local snd = openSound.IsLoaded and openSound or backupSound
+				snd.TimePosition = 0
+				game:GetService("SoundService"):PlayLocalSound(snd)
 			end)
 			pop()
 			if opened then
@@ -313,64 +313,54 @@ do
 			float.UICorner.CornerRadius = UDim.new(0, 14)
 			rainbowBorder(float, 4)
 			Lib.Float = float
-			-- ảnh nút nổi (nhúng sẵn); máy không hỗ trợ thì dùng vương miện
-			local hasImage = pcall(function()
-				local getAsset = getcustomasset or getsynasset
-				assert(getAsset and writefile)
-				local data = table.concat({
-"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",
-})
-				local abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-				local out, acc, bits = {}, 0, 0
-				for ch in string.gmatch(data, "[^=]") do
-					acc = acc * 64 + string.find(abc, ch, 1, true) - 1
-					bits = bits + 6
-					if bits >= 8 then
-						bits = bits - 8
-						out[#out + 1] = string.char(math.floor(acc / 2 ^ bits))
-						acc = acc % 2 ^ bits
+			-- ảnh nút nổi vẽ thẳng bằng UIGradient: không cần file hay getcustomasset
+			local pixels = {
+				"dad5cadad8ccd4d4c6bfbaacd1cfc2d7d4c9dad8cfd5d5cbddddd3e3e3d9dfdfd5e3e2dbe0e1dad8d7d0dbd7d1d8d8d0dadad2dbdad1d5d2c8e0ddd7dfdcd5d5d2cae5e1dde5e3dee5e4dee6e5e0e7e6e3e8e7e2deddd7e4e3e0e6e7e6e5e6e8",
+				"d8d6cad9d7cbd2d2c4bfb9abcfcdc0d7d4c9d7d5cdddddd3bbbbb17e7e7761615975756bafaca3dfdcd3dad8cfd7d7cfd8d8d1d8d7ced4d0c7e0ddd6dddad3d4d1c9e5e1dde4e2dfe4e4e0e5e4e0e6e4e5e7e6e4dcdbd8e5e3e3e5e6e7e5e5e9",
+				"d6d6cad9d8cbd3d1c2beb8aacfccc1d5d3c7dedcd1c5c4b92e2c1f2221172e302a1314093b352a7a756bdad9d1d7d7d0d8d7d1d7d6ced3d0c7dedbd6dad7d2d5d1cbe6e2dee5e1dfe5e3e0e5e4e1e4e3e3e6e4e5dbdad7e4e3e5e5e6e8e6e5e9",
+				"d5d5c9d8d7cad2cec0beb9aacfccc1d3d2c6e6e3d86d645b130b00312d202828201f1c15392f252b2117948d83e2e0dbd6d5d0d7d5cfd3d0c7dcdbd6d8d5d0d6d0cce7e2dfe6e1dee5e1dee4e3dee4e3e2e5e3e5dbdad6e5e5e6e6e6e8e7e6e8",
+				"d5d5c9d8d7ccd0ccc1beb8accfccc0dadacec6c4b8231c13110a0419140a2c23154b433d5a504e3a312a3c362ec8c7c2dbdad6d4d2cbd3cfc7dddbd6d6d3ced4cfcae7e2dfe6e0dee5e1dee3e2dee4e2e1e4e2e4dbdad6e5e5e6e5e4e6e6e6e8",
+				"d7d8ccdbdaced1cdc1bfb9adcdc9bde5e1d7908b810401000d08030e09012d271d2d2e3124282b272a2e24211a94948be1e2ddd2cfc9d1d0c7dcdbd6d5d3cdd5d1cbe7e3e0e4e1dee4e2dee2e1dee4e2e3e3e1e2dad9d7e4e5e8e3e3e7e4e5e9",
+				"d9dacedddcd0d2cec1c3beb0cfcbbfe6e2d85b554e0000010b08030c070129241e24283220222718202626211d6f6a61e1e2ded3d1cad3d3c9dfded9d6d4cfd7d4cfe7e3e0e3e1dee3e2dee4e3e0e6e5e7e2e0e1dadad8e5e6eae3e5e9e5e6ea",
+				"dbdbcfe0dfd3d2cfc2c5c0b2d6d2c6dfdbd137332b0000000706030f0907302b271e222e5e555552504d60544e564b44e4e3dfd6d5ced7d6cde2e1dcd7d5d0d9d6d1e8e4e2e4e1dee3e2dee4e3dfe6e5e7e2dfe0dbdbdae6e6ebe4e4e9e5e6ea",
+				"dbdbcfdfdfd5d3cebdc7c4b6d9d8ccd6d1c626211a020000080402150e094c443d1a1f2222222785766b8e7e754c443ededcd9dad8d0d9d9d1e3e3dcd6d6ccdad9d3e6e5e2e4e1dee5e1dfe3e1e1e5e3e5dfdddddbdad9e4e4e9e2e1e7e3e3e8",
+				"d9d9cddeddd3d0cabac7c5b7dad9cec9c5b91b150e0400000a05020503015d554a6c655a2f2f2e6d62567a695c413931e2e1dcd7d6ccd9d9d0e2e2dbd5d4cadcd9d4e6e2e0e4dfdde4e0dee2e0e1e4e2e5dddbdbdad9d8e3e2e8e2e1e7e3e3e8",
+				"dad9cddeded3cec8b9c5c2b5dbdacfbab6aa130e060604020a07030102013c36316f61567e6d5fa2917fa996857a7166d5d3ccd7d6ccdadad3e0dfd9d3d1c8ddd8d4e6e1dfe4dedbe3dfdce1dedfe3e1e3d9d7d8dad9d9e3e2e8e1e0e6e2e1e7",
+				"dad8ccdeded2cdc6bac6c3b4dcdacdb2ab9f0b07000000000000000000002d271f50453863524175625095806dc4b3a0e1d6cacac2b3cfc4b7e3ddd5d2cec8dcd8d3e4dfdce2dddae2dddbe3dedee1dfe0d6d4d5dad8dbe2e1e7e0dfe5e1e0e7",
+				"d7d6caddddd1cac4b7c7c4b5dcd9cc9a94892821194b443c3d362f4c41356e61507d705c8e7f6d77665475624e97836bc4b29dd4cdb9d3cab7ebe9dcd5d5ccdad7d2e1dfdbdfdddadfdcdce0dde0e0dedfd3d1d2dbdadbe0dfe5e0dfe5e1e0e7",
+				"d5d5c9dcdbd0c7c1b4c7c4b6d3d2c57c776a7d7163b2a291a39383978c7b908573978976b4a895c5b6a4a5948282725d958873e1e2d0e8edddebf1e0ebefe4dededadcdad7dedcdcdddbdddedcdededcded2d0d0dbd9dddfdee4dfdee4e0dfe6",
+				"d3d3c8dad9cfc4beafc3c1b4c6c6b86863548b8070a999899686769e9181b5a998bdac9ac4b1a1c9b8a8c1b19fa99b87aca591cdccb9e4e6d6e5e7d6e9ecdcebece2e3dfdddad7d8dbdadadddbdcdcdadccfcecddbd8e0dedde3dedde3dfdee5",
+				"d0d0c5d7d6ccbfb8aac2c0b3b9b9ab6f695a9d928397877785705ca4917fd7d5c2dddbcacbbfb1c9baa8a1917ba8a08abdb7a3cbc8b5d9d9c7dfdfccd2d0bcdedacaecebe1e3e3dbdbdad5dbd9dadad8dbceccccdbd8dfdbdae0dcdbe1dddce3",
+				"d1d1c5d6d7cbb9b4a5c6c3b7acaa9ba5a092c2bcaea69d8c6f5f47a79982d6d5c1e5e8d5e7e9d4ded9c4c0b49fb6af99cac5b1d5d1bececab7ccc9b5afa996b5ae9dcac4b1dddccfdad9d6d9d7d9d8d7d8cbcbcad8d7ddd8d7dddad9dfdbdae1",
+				"c8c8bdcccec1b6b2a2b8b6aab6b3a3c6c4b4bdb9a9c2bdadc3c1b0c5c3afe0dfc9dfe2cde6e9d5e3e4d1d7d4c2c2bca6bfbba6c0bdaacdc8b5bdb8a4aca694b1aa9bb7af9fc7c5b9d8d7d6d8d6d7d4d3d4c8c8c7d7d6dcd7d5dcd8d7dcdad8df",
+				"6d6e626b6c5fa5a192747265bab7a5bbb8a5bbb6a59b9485b7b4a3d1cebed3d1bed4d2bcd4d2bdd2d0bcc9c7b2b7b49db5b49ec0bfabc4beacbab6a2c2bdacc3bfb1c5c0b2d1cfc4dbdad8dcdadbd8d8d9cacac9d5d4dad4d3dad7d6dbd8d6de",
+				"a09f93a19e92aca89ba7a496c1bdaab3ad9ab6b09eaba6948f8775a29988b1ab98b7b39cbbb8a1b7b39eb3af99aea892b7b59fc2c0acc3beabc7c5b2c8c6b5cac7b9d9d7c9babbb06f706ab1b1af979794c0c1bed5d4dad1d0d7d5d4dad6d5dc",
+				"d0cec2d3cec2aba79cbebaadc1beaab4ad9bada694b9b5a2918e7a928c799e97839b947d9e9982a9a38da6a28aaea791bdbba5bfbda9c7c2b1d1cfbfd4d3c5cfcdc0d3d1c6c0c0b8898b85b6b5b69c9c9dbbbbbad5d5dacfced4d3d2d8d5d4db",
+				"c7c5b9c8c5b9a8a498bcb9abbdb9a5b3ac9aa19b89b7b3a0a2a38e8a87749a927f9a8f7b9d957eaaa38ca39c85afaa93bebba6bfbeaad1ccbcd3d1c3d6d4c7cecbc0cfcdc5d6d6cfd7d7d4d0cfd2c2c1c6c4c4c4d4d2d7d0cfd5d1d0d6d4d3d9",
+				"c8c5b9c7c3b7aba899bab7a6b7b3a0b1aa98999381afab98aaa995999b87a19e8b9d96819f9883a8a18ca7a08aa8a38cb8b5a0bdbca8d3d0bcd3d0c2cbcabcc3c4b6cacac3d2cfcbd0cbcad1cdcec5c3c5c6c5c2d3d1d4cfced4cfced4d1cfd6",
+				"c7c3b8c5c1b5ada99bb9b6a5bab6a3aaa391978f7ea49f8ca6a28fa9a694b6b3a0a5a08a9f9a849e9983a39e87a29b84a8a28db7b4a0c0beadc4c5b7c0c1b6bfbfb6cbcbc4d2cfcbcfcbcad0cccec3c1c3c4c3bfd1cfd2cecdd1cfced2cfced3",
+				"c4c1b5c3bfb2adaa9ab9b6a4bebaa8a19a88978e7e9a9382a39f8ba7a18fb7b3a0b5b29c9f9c8697957fa09d87a49c87aca692b9b3a1bfbcacbec0b3c1c3bbceccc7d1d1c9d1cec9cfcbcacecacbc1bfc0c6c3c2d0ced1cdcdcfcfced1cfcfd1",
+				"c2bfb2bfbdaea7a594b6b5a1bfbcab9b9384968c7d928b7aa29e89a6a28da8a38fb0ab97b4b19dadab96aba993a5a28caeab98bbb7a5bebcaabfbfb2cdccc3d4d0c9d2cfc7d2cec9d0cbc8cec8c8c1bcbbc6c1c3cfcbcecbc9cccdcbcecfcdd0",
+				"c3bdb1c0baaca29b8cb1ac9bbdbbaa9a928393897a898271a19e89a29f88a09b859f9a84a19e89a2a08ba9a792afaf98b6b5a1c2c1b0c2beb3c8c8bbd2d0c7d1cec7d0cdc6cfcbc6cdc8c6cbc5c5bebab7c9c5c3d3d0d1cfced1d0ced2d1cfd3",
+				"c4bbb0bfb6a9a09788a8a18fbbbaa89f98899186758c8471a19d879d99829e9982a09b849c98829e9b85afab96b3b29bb6b5a0c3c1b2d5d4c8cbcbbfcac9c0cccac3cccac2cbc8c1cac6c2c9c4c4bcb8b4c0bcb8cbc7c5cdcacad2ceced4d2d1",
+				"c0b6aabcb2a4a39a89a69e8bb0ae9caaa5968f8471867f689a947ea19c86a5a08aa29d87a29d87a6a18baea993afad97b8b5a1c7c5b4dbdccececec3c5c5bcc9c9c1c7c7c0c6c4bbc8c5bec4c1bec3bfbcbdb9b6bab6b3bdb9b5bebab7bfbbb8",
+				"beb4a8b8afa1a49b8baba28fa49e8db9b5a6938b7798917ca7a18ba09b85a6a18bada893a9a48eaba690aaa68fb2b19abcb9a5c5c4b3d3d4c6dbdbd0c7c7bec5c5bdc4c4bcc3c1bac5c2bbc3bfb8c7c3bfd2cecbd4d0cdd4d0cdd5d1ced5d2d0",
+				"bdb3a7b5ac9ea29989b3a89ba29888b5b1a0a19e88a49d85b5ae9aa7a28ba09c839f9b82a7a28baca791ada892bab6a0bab5a3c3bfb0cbcab9d9d9c8c6c7bcc2c2bac0c0b8c0beb6c4c1bac2bfb8bbb8b2bfbcb5bcb9b3bfbbb8c3bebcc7c3c0",
+				"bbb1a6b3a99da19887b6aca0a198879f9a87b2af9bb0ac95ada894a4a08aa09b84a49f89b0aa95b3ae98b2ad97b6b19db6b19cbeb9a6d1cebbddddcbc5c4bbc1beb7bfbdb6c0bdb6c3bfb8c0bdb6b7b4adc0bdb6bcb9b2bcb9b3bbb8b3bcb8b3",
+			}
+			local picture = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(64, 64), BackgroundTransparency = 1 }, float)
+			for y, line in ipairs(pixels) do
+				for half = 0, 1 do
+					local keys = {}
+					for i = 0, 15 do
+						local at = (half * 16 + i) * 6 + 1
+						keys[i + 1] = ColorSequenceKeypoint.new(i / 15, Color3.fromHex(string.sub(line, at, at + 5)))
 					end
+					local strip = make("Frame", { Position = UDim2.fromOffset(half * 32, (y - 1) * 2),
+						Size = UDim2.fromOffset(32, 2), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, picture)
+					make("UIGradient", { Color = ColorSequence.new(keys) }, strip)
 				end
-				if makefolder and isfolder and not isfolder("MoMoHub") then makefolder("MoMoHub") end
-				writefile("MoMoHub/menu_icon.jpg", table.concat(out))
-				round(make("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-					Image = getAsset("MoMoHub/menu_icon.jpg") }, float)).UICorner.CornerRadius = UDim.new(0, 14)
-			end)
-			if not hasImage then
-				-- vương miện trắng, vẽ bằng các cột 1px nên không cần tải ảnh
-				local crown = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-					Size = UDim2.fromOffset(32, 24), BackgroundTransparency = 1 }, float)
-				local points = { { 0, 3 }, { 8, 11 }, { 16, 0 }, { 24, 11 }, { 32, 3 } }
-				for x = 0, 31 do
-					local mid, top = x + 0.5, 0
-					for i = 1, #points - 1 do
-						local p, q = points[i], points[i + 1]
-						if mid >= p[1] and mid <= q[1] then
-							top = math.floor(p[2] + (q[2] - p[2]) * (mid - p[1]) / (q[1] - p[1]) + 0.5)
-							break
-						end
-					end
-					make("Frame", { Position = UDim2.fromOffset(x, top), Size = UDim2.fromOffset(1, 18 - top),
-						BackgroundColor3 = WHITE, BorderSizePixel = 0 }, crown)
-				end
-				round(make("Frame", { Position = UDim2.fromOffset(0, 20), Size = UDim2.fromOffset(32, 4),
-					BackgroundColor3 = WHITE, BorderSizePixel = 0 }, crown))
 			end
 			local press, from, start, moved
 			float.InputBegan:Connect(function(i)
