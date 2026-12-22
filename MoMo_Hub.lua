@@ -1,4 +1,4 @@
--- MoMo Hub | Heavyweight Fishing (một file duy nhất)
+-- Orchid Hub | Heavyweight Fishing (một file duy nhất)
 -- Lưu tại workspace/MoMoHub/MoMo_Hub.lua để Auto Execute hoạt động
 local base = getfenv()
 setfenv(1, setmetatable({}, { __index = base }))
@@ -19,6 +19,25 @@ do
 		return o
 	end
 	local function round(o) make("UICorner", { CornerRadius = UDim.new(0, 7) }, o) return o end
+	local function rainbowBorder(o, thickness)
+		local stroke = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = thickness,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+		local colors = { rgb(255, 0, 0), rgb(255, 140, 0), rgb(255, 235, 0), rgb(0, 220, 70),
+			rgb(0, 200, 255), rgb(40, 70, 255), rgb(170, 0, 255), rgb(255, 0, 0) }
+		local keys = {}
+		for i, color in ipairs(colors) do
+			keys[i] = ColorSequenceKeypoint.new((i - 1) / (#colors - 1), color)
+		end
+		local gradient = make("UIGradient", { Color = ColorSequence.new(keys) }, stroke)
+		local conn
+		conn = game:GetService("RunService").RenderStepped:Connect(function()
+			if not o.Parent then
+				conn:Disconnect()
+				return
+			end
+			gradient.Rotation = (os.clock() * 120) % 360 -- 3 giây một vòng
+		end)
+	end
 	local function label(parent, str, size, pos, sz, bold)
 		return make("TextLabel", { BackgroundTransparency = 1, Text = str, TextSize = size, Position = pos, Size = sz,
 			TextColor3 = WHITE, TextWrapped = true, Font = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium,
@@ -42,7 +61,7 @@ do
 	local function call(fn, ...)
 		if fn then
 			local ok, err = pcall(fn, ...)
-			if not ok then warn("[MoMo Hub] " .. tostring(err)) end
+			if not ok then warn("[Orchid Hub] " .. tostring(err)) end
 		end
 	end
 	local function isPress(i)
@@ -63,7 +82,7 @@ do
 		local body = tostring(o.Content or "")
 		if o.SubContent then body = body .. "\n" .. tostring(o.SubContent) end
 		local f = round(make("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundColor3 = SIDE, ClipsDescendants = true }, toasts))
-		label(f, tostring(o.Title or "MoMo Hub"), 12, UDim2.fromOffset(8, 4), UDim2.new(1, -16, 0, 16), true)
+		label(f, tostring(o.Title or "Orchid Hub"), 12, UDim2.fromOffset(8, 4), UDim2.new(1, -16, 0, 16), true)
 		label(f, body, 11, UDim2.fromOffset(8, 22), UDim2.new(1, -16, 1, -26))
 		task.delay(tonumber(o.Duration) or 4, function() f:Destroy() end)
 	end
@@ -72,6 +91,7 @@ do
 		local Window = { MinimizeKey = opts.MinimizeKey or Enum.KeyCode.LeftControl }
 		local window = round(make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 			Size = UDim2.fromOffset(560, 360), BackgroundColor3 = DARK, BackgroundTransparency = 0.3, ClipsDescendants = true }, gui))
+		rainbowBorder(window, 3)
 		local scale = make("UIScale", {}, window)
 		local camera = workspace.CurrentCamera
 		local function fit()
@@ -108,9 +128,28 @@ do
 		UIS.InputEnded:Connect(function(i) if isPress(i) then dragInput = nil end end)
 
 		do
-			local float = button(gui, "mo\nmo", UDim2.new(0, 12, 0.5, -26), UDim2.fromOffset(52, 52), rgb(174,0,96))
-			float.BackgroundTransparency, float.TextSize = 0, 15
+			local float = button(gui, "", UDim2.new(0, 12, 0.5, -26), UDim2.fromOffset(52, 52), rgb(24,24,34))
+			float.BackgroundTransparency = 0
 			float.UICorner.CornerRadius = UDim.new(0, 14)
+			rainbowBorder(float, 4)
+			-- vương miện trắng, vẽ bằng các cột 1px nên không cần tải ảnh
+			local crown = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(32, 24), BackgroundTransparency = 1 }, float)
+			local points = { { 0, 3 }, { 8, 11 }, { 16, 0 }, { 24, 11 }, { 32, 3 } }
+			for x = 0, 31 do
+				local mid, top = x + 0.5, 0
+				for i = 1, #points - 1 do
+					local p, q = points[i], points[i + 1]
+					if mid >= p[1] and mid <= q[1] then
+						top = math.floor(p[2] + (q[2] - p[2]) * (mid - p[1]) / (q[1] - p[1]) + 0.5)
+						break
+					end
+				end
+				make("Frame", { Position = UDim2.fromOffset(x, top), Size = UDim2.fromOffset(1, 18 - top),
+					BackgroundColor3 = WHITE, BorderSizePixel = 0 }, crown)
+			end
+			round(make("Frame", { Position = UDim2.fromOffset(0, 20), Size = UDim2.fromOffset(32, 4),
+				BackgroundColor3 = WHITE, BorderSizePixel = 0 }, crown))
 			local press, from, start, moved
 			float.InputBegan:Connect(function(i)
 				if isPress(i) then press, from, start, moved = i, i.Position, float.Position, false end
@@ -8490,7 +8529,7 @@ end);
 	ApplyLightingSettings()
 
 	local Window = Fluent:CreateWindow({
-		Title = "MoMo Hub",
+		Title = "Orchid Hub",
 		SubTitle = "Heavyweight Fishing",
 		TabWidth = 130,
 		Size = UDim2.fromOffset(460, 400),
@@ -8530,7 +8569,7 @@ end);
 			{ "Rod", gold }, { "Crystal", blue }, { "Essence", white },
 			{ "Bait", green }, { "Fish Caught", gold }, { "Ticket", violet },
 			{ "Trait Reroll", gold }, { "Heaviest Fish", gold }, { "Base HP", gold },
-		}, "MoMo Hub · Heavyweight Fishing")
+		}, "Orchid Hub · Heavyweight Fishing")
 
 		-- tìm giá trị theo tên trong dữ liệu người chơi; không thấy thì hiện "--"
 		local function find(...)
@@ -10970,6 +11009,107 @@ end);
 				if chosen and chosen ~= "None" then
 					TeleportToPlayer(chosen)
 				end
+			end,
+		})
+		-- theo dõi từ xa: camera nhìn theo người chơi đã chọn, nhân vật mình đứng yên
+		local spectating = false
+		local spectateToggle
+		local lastPos = {} -- vị trí thấy gần nhất của từng người chơi
+
+		local function rootOf(plr)
+			local char = plr.Character
+			return char and char:FindFirstChild("HumanoidRootPart")
+		end
+		task.spawn(function()
+			while task.wait(0.5) do
+				for _, plr in ipairs(Players:GetPlayers()) do
+					local hrp = rootOf(plr)
+					if hrp then
+						lastPos[plr.UserId] = hrp.Position
+					end
+				end
+			end
+		end)
+
+		local function backToSelf()
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				workspace.CurrentCamera.CameraSubject = hum
+			end
+		end
+
+		spectateToggle = Tabs.Teleport:AddToggle("SpectatePlayerToggle", {
+			Title = "Spectate Player",
+			Default = false,
+			Callback = function(Value)
+				if Value == spectating then
+					return
+				end
+				spectating = Value
+				if not Value then
+					backToSelf()
+					return
+				end
+				task.spawn(function()
+					local anchor = Instance.new("Part")
+					anchor.Name = "MoMoSpectateAnchor"
+					anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.CanTouch = true, false, false, false
+					anchor.Transparency, anchor.Size = 1, Vector3.new(1, 1, 1)
+					local lastStream, warned = 0, nil
+					while spectating do
+						local target = Players:FindFirstChild(tostring(PlayerDropdown.Value or Config.SelectedPlayer))
+						if not target then
+							if spectateToggle then
+								spectateToggle:SetValue(false)
+							end
+							break
+						end
+						local char = target.Character
+						local hum = char and char:FindFirstChildOfClass("Humanoid")
+						local hrp = rootOf(target)
+						local pos = hrp and hrp.Position
+						if not pos and char then
+							local ok, pivot = pcall(function()
+								return char:GetPivot().Position
+							end)
+							if ok and pivot.Magnitude > 1 then
+								pos = pivot
+							end
+						end
+						pos = pos or lastPos[target.UserId]
+						-- yêu cầu game tải vùng quanh người đó
+						if pos and os.clock() - lastStream > 1 then
+							lastStream = os.clock()
+							task.spawn(function()
+								pcall(function()
+									LocalPlayer:RequestStreamAroundAsync(pos)
+								end)
+							end)
+						end
+						if spectating then
+							if hum and hrp then
+								workspace.CurrentCamera.CameraSubject = hum
+							elseif pos then
+								anchor.Position, anchor.Parent = pos, workspace
+								workspace.CurrentCamera.CameraSubject = anchor
+							elseif warned ~= target then
+								warned = target
+								backToSelf()
+								Fluent:Notify({
+									Title = "Spectate Player",
+									Content = "Chưa lấy được vị trí của " .. target.Name .. " (ở quá xa)",
+									Duration = 4,
+								})
+							end
+						end
+						task.wait(0.2)
+					end
+					anchor:Destroy()
+					if not spectating then
+						backToSelf()
+					end
+				end)
 			end,
 		})
 	end
