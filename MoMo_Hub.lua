@@ -19,6 +19,14 @@ do
 		return o
 	end
 	local function round(o) make("UICorner", { CornerRadius = UDim.new(0, 7) }, o) return o end
+	local borders, spinning = {}, false
+	local function shown(o)
+		while o and o:IsA("GuiObject") do
+			if not o.Visible then return false end
+			o = o.Parent
+		end
+		return o ~= nil
+	end
 	local function rainbowBorder(o, thickness)
 		local stroke = make("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = thickness,
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
@@ -28,14 +36,26 @@ do
 		for i, color in ipairs(colors) do
 			keys[i] = ColorSequenceKeypoint.new((i - 1) / (#colors - 1), color)
 		end
-		local gradient = make("UIGradient", { Color = ColorSequence.new(keys) }, stroke)
-		local conn
+		borders[make("UIGradient", { Color = ColorSequence.new(keys) }, stroke)] = o
+		if spinning then return end
+		spinning = true
+		local last, conn = 0, nil
 		conn = game:GetService("RunService").RenderStepped:Connect(function()
-			if not o.Parent then
+			if Lib.Unloaded then
 				conn:Disconnect()
 				return
 			end
-			gradient.Rotation = (os.clock() * 120) % 360 -- 3 giây một vòng
+			local now = os.clock()
+			if now - last < 1 / 30 then return end
+			last = now
+			local angle = (now * 120) % 360 -- 3 giây một vòng
+			for gradient, owner in pairs(borders) do
+				if not owner.Parent then
+					borders[gradient] = nil
+				elseif shown(owner) then
+					gradient.Rotation = angle
+				end
+			end
 		end)
 	end
 	local function label(parent, str, size, pos, sz, bold)
@@ -188,6 +208,7 @@ do
 			local btn = button(side, "  " .. o.Title, UDim2.new(), UDim2.new(1, 0, 0, 36), PINK)
 			btn.TextXAlignment = Enum.TextXAlignment.Left
 			btn.LayoutOrder = #tabs + 1
+			rainbowBorder(btn, 1.5)
 			local page = scroller(window, UDim2.fromOffset(136, 44), UDim2.new(1, -136, 1, -44))
 			page.Visible = false
 			btn.BackgroundTransparency = 0.55
@@ -200,7 +221,7 @@ do
 				order = order + 1
 				local h = desc and 56 or 40
 				local f = round(make("Frame", { Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = CARD, BackgroundTransparency = 0.55, LayoutOrder = order }, page))
-				make("UIStroke", { Color = LINE, Transparency = 0.5 }, f)
+				rainbowBorder(f, 1.5)
 				label(f, title or "", 12, UDim2.fromOffset(10, 0), UDim2.new(1, -160, 0, desc and 26 or 40))
 				if desc then label(f, desc, 10, UDim2.fromOffset(10, 25), UDim2.new(1, -160, 0, 28)) end
 				return f
@@ -227,7 +248,7 @@ do
 				local values = {}
 				for i, item in ipairs(items) do
 					local f = round(make("Frame", { BackgroundColor3 = CARD, BackgroundTransparency = 0.55, LayoutOrder = i }, grid))
-					make("UIStroke", { Color = LINE, Transparency = 0.5 }, f)
+					rainbowBorder(f, 1.5)
 					label(f, item[1], 10, UDim2.fromOffset(8, 7), UDim2.new(1, -12, 0, 14))
 					local v = label(f, "--", 15, UDim2.fromOffset(8, 23), UDim2.new(1, -12, 0, 20), true)
 					v.TextColor3, v.TextScaled = item[2], true
