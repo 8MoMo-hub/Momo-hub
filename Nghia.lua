@@ -261,7 +261,7 @@ do
 			tween(s, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
 			local ring = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, float)
-			make("UICorner", { CornerRadius = UDim.new(0, 20) }, ring)
+			make("UICorner", { CornerRadius = UDim.new(1, 0) }, ring)
 			local stroke = make("UIStroke", { Color = opened and GOLD or LINE, Thickness = 4 }, ring)
 			tween(ring, 0.45, { Size = UDim2.fromScale(1.9, 1.9) })
 			tween(stroke, 0.45, { Transparency = 1 })
@@ -271,26 +271,10 @@ do
 			opened = not opened
 			local v = camera.ViewportSize
 			local base = math.min(1, (v.X - 20) / 560, (v.Y - 20) / 360)
-			task.spawn(function()
-				pcall(function()
-					local SoundService = game:GetService("SoundService")
-					-- thử phát "hi", chờ tối đa 1 giây cho file nạp xong
-					openSound.TimePosition = 0
-					openSound:Play()
-					local t = os.clock()
-					while not openSound.IsLoaded and os.clock() - t < 1 do task.wait(0.05) end
-					if openSound.IsLoaded then return end
-					openSound:Stop()
-					SoundService:PlayLocalSound(backupSound)
-					if not Lib.SoundWarned then
-						Lib.SoundWarned = true
-						local reason = not (getcustomasset or getsynasset) and "máy không có getcustomasset"
-							or not writefile and "máy không có writefile"
-							or openSound.SoundId:find("electronicping") and "không tạo được file tiếng"
-							or "file tạo được nhưng Roblox không nạp"
-						Lib:Notify({ Title = "Tiếng hi bị lỗi", Content = reason, Duration = 10 })
-					end
-				end)
+			pcall(function()
+				-- phát ngay, không chờ nạp để khỏi bị trễ
+				local snd = openSound.IsLoaded and openSound or backupSound
+				game:GetService("SoundService"):PlayLocalSound(snd)
 			end)
 			pop()
 			if opened then
@@ -323,9 +307,9 @@ do
 		UIS.InputEnded:Connect(function(i) if isPress(i) then dragInput = nil end end)
 
 		do
-			local float = button(gui, "", UDim2.new(0, 12, 0.5, -36), UDim2.fromOffset(72, 72), rgb(24,24,34))
+			local float = button(gui, "", UDim2.new(0, 12, 0.5, -36), UDim2.fromOffset(68, 68), rgb(24,24,34))
 			float.BackgroundTransparency = 0
-			float.UICorner.CornerRadius = UDim.new(0, 14)
+			float.UICorner.CornerRadius = UDim.new(1, 0)
 			rainbowBorder(float, 4)
 			Lib.Float = float
 			-- ảnh nút nổi vẽ thẳng bằng UIGradient: không cần file hay getcustomasset
@@ -398,15 +382,24 @@ do
 			local picture = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 				Size = UDim2.fromOffset(64, 64), BackgroundTransparency = 1 }, float)
 			for y, line in ipairs(pixels) do
+				-- mỗi hàng chỉ vẽ phần nằm trong hình tròn
+				local dy = y - 32.5
+				local half = math.floor(math.sqrt(32 * 32 - dy * dy) + 0.5)
+				local left, width = 32 - half, half * 2
 				for part = 0, 3 do
-					local keys = {}
-					for i = 0, 15 do
-						local at = (part * 16 + i) * 6 + 1
-						keys[i + 1] = ColorSequenceKeypoint.new(i / 15, Color3.fromHex(string.sub(line, at, at + 5)))
+					local x0 = left + math.floor(width * part / 4)
+					local x1 = left + math.floor(width * (part + 1) / 4)
+					if x1 > x0 then
+						local keys = {}
+						for i = 0, 15 do
+							local col = math.clamp(math.floor(x0 + (x1 - x0) * i / 15), 0, 63)
+							local at = col * 6 + 1
+							keys[i + 1] = ColorSequenceKeypoint.new(i / 15, Color3.fromHex(string.sub(line, at, at + 5)))
+						end
+						local strip = make("Frame", { Position = UDim2.fromOffset(x0, y - 1),
+							Size = UDim2.fromOffset(x1 - x0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, picture)
+						make("UIGradient", { Color = ColorSequence.new(keys) }, strip)
 					end
-					local strip = make("Frame", { Position = UDim2.fromOffset(part * 16, y - 1),
-						Size = UDim2.fromOffset(16, y < 64 and 2 or 1), BackgroundColor3 = WHITE, BorderSizePixel = 0 }, picture)
-					make("UIGradient", { Color = ColorSequence.new(keys) }, strip)
 				end
 			end
 			local press, from, start, moved
