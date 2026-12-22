@@ -129,49 +129,13 @@ do
 		local mini = button(header, "-", UDim2.new(1, -76, 0, 7), UDim2.fromOffset(32, 30), PINK)
 		local close = button(header, "X", UDim2.new(1, -38, 0, 7), UDim2.fromOffset(32, 30), PINK)
 
-		-- hiệu ứng bật / tắt: tiếng "ting", cửa sổ phóng nảy, nút nổi nhún và toả vòng sáng
+		-- hiệu ứng bật / tắt: cửa sổ phóng nảy, nút nổi nhún và toả vòng sáng
 		local TS = game:GetService("TweenService")
 		local opened = true
 		local function tween(o, t, props, style, dir)
 			local tw = TS:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
 			tw:Play()
 			return tw
-		end
-		-- tiếng "Hi" bằng giọng đọc có sẵn của Roblox (AudioTextToSpeech)
-		local SoundService = game:GetService("SoundService")
-		local backupSound = make("Sound", { SoundId = "rbxasset://sounds/electronicpingshort.wav",
-			Volume = 1, PlaybackSpeed = 1.4 }, SoundService)
-		local voice, voiceReady, voiceError = nil, false, nil
-		task.spawn(function()
-			local ok, err = pcall(function()
-				voice = Instance.new("AudioTextToSpeech")
-				voice.Text = "Hi~"
-				voice.VoiceId = "4" -- 4, 6: nữ Mỹ; 2: nữ Anh; 702: nữ Nhật
-				voice.Volume = 2
-				pcall(function() voice.Pitch = 3 end) -- cao hơn cho ngọt
-				voice.Parent = SoundService
-				local output = Instance.new("AudioDeviceOutput")
-				output.Parent = SoundService
-				local wire = Instance.new("Wire")
-				wire.SourceInstance, wire.TargetInstance = voice, output
-				wire.Parent = voice
-				-- nạp sẵn lúc mở script để bấm là phát ngay
-				local status = voice:LoadAsync()
-				assert(status == Enum.AssetFetchStatus.Success, "nạp giọng: " .. tostring(status))
-			end)
-			voiceReady = ok
-			if not ok then
-				voiceError = tostring(err)
-				Lib:Notify({ Title = "Tiếng Hi bị lỗi", Content = voiceError, Duration = 15 })
-			end
-		end)
-		local function sayHi()
-			if voiceReady then
-				voice.TimePosition = 0
-				voice:Play()
-			else
-				SoundService:PlayLocalSound(backupSound)
-			end
 		end
 		local function pop()
 			local float = Lib.Float
@@ -191,7 +155,6 @@ do
 			opened = not opened
 			local v = camera.ViewportSize
 			local base = math.min(1, (v.X - 20) / 560, (v.Y - 20) / 360)
-			pcall(sayHi)
 			pop()
 			if opened then
 				window.Visible = true
@@ -205,7 +168,7 @@ do
 			end
 		end
 		mini.Activated:Connect(Lib.Toggle)
-		close.Activated:Connect(function() Lib.Unloaded = true gui:Destroy() end)
+		close.Activated:Connect(function() Lib.Unloaded = true if Lib.Music then Lib.Music:Destroy() end gui:Destroy() end)
 		UIS.InputBegan:Connect(function(input, processed)
 			if not processed and not Lib.Unloaded and input.KeyCode == Window.MinimizeKey then Lib.Toggle() end
 		end)
@@ -413,6 +376,91 @@ do
 				order = order + 1
 				label(page, "• " .. name, 11, UDim2.new(), UDim2.new(1, 0, 0, 20), true).LayoutOrder = order
 			end
+			-- thanh nhạc: ô dán link | Chọn file | Run
+			function Tab:AddMusicBar()
+				local DIR = "MoMoHub/nhac"
+				pcall(function()
+					if not isfolder("MoMoHub") then makefolder("MoMoHub") end
+					if not isfolder(DIR) then makefolder(DIR) end
+				end)
+				local f = row("")
+				local box = round(make("TextBox", { Position = UDim2.fromOffset(8, 7), Size = UDim2.new(1, -152, 0, 26),
+					BackgroundColor3 = OFF, TextColor3 = WHITE, Text = "", PlaceholderText = "Dán ID Roblox hoặc link .mp3",
+					Font = Enum.Font.Gotham, TextSize = 11, ClearTextOnFocus = false, ClipsDescendants = true }, f))
+				local pick = button(f, "Chọn file", UDim2.new(1, -138, 0, 7), UDim2.fromOffset(72, 26), OFF)
+				local run = button(f, "Run", UDim2.new(1, -60, 0, 7), UDim2.fromOffset(52, 26), WHITE)
+				run.TextColor3 = DARK
+
+				local function say(text)
+					Lib:Notify({ Title = "Nhạc", Content = text, Duration = 6 })
+				end
+				local function stop()
+					if Lib.Music then Lib.Music:Destroy() Lib.Music = nil end
+					run.Text = "Run"
+				end
+
+				local index = 0
+				pick.Activated:Connect(function()
+					local files = {}
+					pcall(function()
+						for _, path in ipairs(listfiles(DIR)) do
+							local name = string.match(path, "[^/\\]+$")
+							local low = string.lower(name)
+							if low:match("%.mp3$") or low:match("%.ogg$") then table.insert(files, name) end
+						end
+					end)
+					if #files == 0 then
+						return say("Chưa có file. Chép .mp3 hoặc .ogg vào workspace/" .. DIR)
+					end
+					index = index % #files + 1
+					box.Text = files[index] -- bấm tiếp để đổi bài
+				end)
+
+				local function resolve(text)
+					if string.match(text, "^%d+$") then return "rbxassetid://" .. text end
+					if string.match(text, "^rbxassetid://%d+$") then return text end
+					local getAsset = getcustomasset or getsynasset
+					assert(getAsset, "Máy không phát được file/link. Hãy dùng ID Roblox")
+					if string.match(text, "^https?://") then
+						assert(not (text:find("youtu") or text:find("tiktok")),
+							"Không phát được link YouTube/TikTok. Dùng ID Roblox hoặc link .mp3")
+						local ext = text:lower():find("%.ogg") and ".ogg" or ".mp3"
+						local data = game:HttpGet(text)
+						writefile("MoMoHub/nhac_tai" .. ext, data)
+						return getAsset("MoMoHub/nhac_tai" .. ext)
+					end
+					assert(isfile(DIR .. "/" .. text), "Không thấy file: " .. text)
+					return getAsset(DIR .. "/" .. text)
+				end
+
+				local busy = false
+				run.Activated:Connect(function()
+					if Lib.Music then return stop() end
+					if busy or box.Text == "" then return end
+					busy, run.Text = true, "..."
+					task.spawn(function()
+						local ok, err = pcall(function()
+							local id = resolve((box.Text:gsub("^%s+", ""):gsub("%s+$", "")))
+							local music = make("Sound", { Name = "MoMoHubMusic", SoundId = id, Volume = 1 },
+								game:GetService("SoundService"))
+							Lib.Music = music
+							music.Ended:Connect(stop)
+							music:Play()
+							local t = os.clock()
+							while not music.IsLoaded and os.clock() - t < 8 do task.wait(0.1) end
+							assert(music.IsLoaded, "Không nạp được nhạc này")
+						end)
+						busy = false
+						if ok and Lib.Music then
+							run.Text = "Stop"
+						else
+							stop()
+							if not ok then say((tostring(err):gsub("^.-:%d+: ", ""))) end
+						end
+					end)
+				end)
+			end
+
 			function Tab:AddButton(o2)
 				local b = button(row(o2.Title, o2.Description), "Run", UDim2.new(1, -66, 0, 7), UDim2.fromOffset(56, 26), WHITE)
 				b.TextColor3 = DARK
@@ -12018,6 +12066,9 @@ end);
 			SaveConfig()
 		end,
 	})
+
+	Tabs.Settings:AddSection("Nhạc")
+	Tabs.Settings:AddMusicBar()
 
 	Tabs.Settings:AddSection("Position")
 
