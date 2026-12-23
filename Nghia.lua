@@ -11122,6 +11122,10 @@ end
 		end)
 		if type(logs) ~= "table" then logs = {} end
 
+		-- giờ lấy từ máy chủ game, hiển thị theo giờ Việt Nam (UTC+7)
+		local function nowTime() return math.floor(workspace:GetServerTimeNow()) end
+		local function vnDate(fmt, t) return os.date("!" .. fmt, (t or nowTime()) + 7 * 3600) end
+
 		local function save()
 			pcall(function()
 				if makefolder and isfolder and not isfolder("MoMoHub") then makefolder("MoMoHub") end
@@ -11130,7 +11134,7 @@ end
 		end
 
 		local function record(island)
-			local now = os.time()
+			local now = nowTime()
 			local last = logs[#logs]
 			-- cùng một đợt thì không ghi hai lần (5 phút)
 			if last and now - last.time < 300 then
@@ -11215,7 +11219,7 @@ end
 						end)
 					end
 				end
-				table.insert(scans, "===== Lần " .. (#scans + 1) .. " lúc " .. os.date("%H:%M:%S %d/%m") .. " =====\n" .. table.concat(lines, "\n"))
+				table.insert(scans, "===== Lần " .. (#scans + 1) .. " lúc " .. vnDate("%H:%M:%S %d/%m") .. " =====\n" .. table.concat(lines, "\n"))
 				local saved = pcall(function()
 					if makefolder and isfolder and not isfolder("MoMoHub") then makefolder("MoMoHub") end
 					writefile("MoMoHub/thanh_thu.txt", table.concat(scans, "\n\n"))
@@ -11268,6 +11272,111 @@ end
 			Callback = function(on) pose.Visible = on end,
 		})
 
+		-- ===== LA BÀN THÁNH THÚ (kiểu Legacy Pose): mũi tên đỏ cạnh nhân vật chỉ về đảo =====
+		local ACTIVE_TIME = 30 * 60 -- chỉ chỉ đường trong 30 phút sau lần ghi, sửa nếu cần
+		local arrowOn = true
+
+		local function adorn(class)
+			local a = Instance.new(class)
+			a.Adornee = workspace.Terrain
+			a.Color3 = Color3.fromRGB(255, 45, 45)
+			a.AlwaysOnTop = true
+			a.ZIndex = 5
+			a.Visible = false
+			a.Parent = workspace.CurrentCamera
+			return a
+		end
+		local shaft = adorn("CylinderHandleAdornment")
+		shaft.Radius = 0.25
+		shaft.Height = 3
+		local head = adorn("ConeHandleAdornment")
+		head.Radius = 0.8
+		head.Height = 1.6
+
+		local anchor = Instance.new("Attachment")
+		anchor.Parent = workspace.Terrain
+		local board = Instance.new("BillboardGui")
+		board.Size = UDim2.fromOffset(200, 36)
+		board.AlwaysOnTop = true
+		board.Enabled = false
+		board.Parent = anchor
+		local distText = Instance.new("TextLabel")
+		distText.Size = UDim2.fromScale(1, 1)
+		distText.BackgroundTransparency = 1
+		distText.TextColor3 = Color3.fromRGB(255, 90, 90)
+		distText.TextStrokeTransparency = 0.3
+		distText.Font = Enum.Font.GothamBold
+		distText.TextSize = 13
+		distText.Parent = board
+
+		local arrowConn = game:GetService("RunService").RenderStepped:Connect(function()
+			local show = false
+			pcall(function()
+				local last = logs[#logs]
+				if not (arrowOn and last and last.island ~= "?" and nowTime() - last.time < ACTIVE_TIME) then return end
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local cf = GetSacredBeastIslandCFrame(last.island)
+				if not (hrp and cf) then return end
+				local flat = Vector3.new(cf.Position.X - hrp.Position.X, 0, cf.Position.Z - hrp.Position.Z)
+				if flat.Magnitude < 60 then return end -- đã tới đảo
+				local dir = flat.Unit
+				local start = hrp.Position + dir * 4
+				shaft.CFrame = CFrame.lookAt(start + dir * 1.5, start + dir * 10)
+				head.CFrame = CFrame.lookAt(start + dir * 3, start + dir * 10)
+				anchor.WorldPosition = start + Vector3.new(0, 2.5, 0)
+				distText.Text = string.format("%s\n%d studs", last.island, math.floor((cf.Position - hrp.Position).Magnitude))
+				show = true
+			end)
+			shaft.Visible, head.Visible, board.Enabled = show, show, show
+		end)
+
+		Tabs.Boss:AddToggle("ChuTuocArrow", {
+			Title = "La bàn Thánh Thú",
+			Default = true,
+			Callback = function(on) arrowOn = on end,
+		})
+
+		-- mục đếm ngược nằm cuối tab Boss
+		Tabs.Boss:AddSection("Bao lâu nữa Chu Tước xuất hiện")
+		local nextSpawn = Tabs.Boss:AddGrid({
+			{ "Còn lại", Color3.fromRGB(140, 255, 160) },
+			{ "Xuất hiện lúc (giờ VN)", Color3.fromRGB(255, 217, 90) },
+		}, "Dự đoán: 4 tiếng sau lần ghi gần nhất")
+
+		-- quét theo GIÁ TRỊ: tìm số giống mốc thời gian (trong khoảng 4 tiếng trước/sau), bất kể tên
+		Tabs.Boss:AddButton({
+			Title = "Tìm bộ đếm ẩn",
+			Description = "Quét mốc thời gian trong game rồi copy kết quả",
+			Callback = function()
+				local now = nowTime()
+				local lines = { "Giờ máy chủ: " .. now, "Tuổi server (giây): " .. math.floor(workspace.DistributedGameTime) }
+				local function add(o, name, value)
+					local n = tonumber(value)
+					if n and math.abs(n - now) <= CYCLE then
+						table.insert(lines, o:GetFullName() .. " " .. name .. " = " .. tostring(value) .. " (lệch " .. math.floor(n - now) .. "s)")
+					end
+				end
+				for _, service in ipairs({ "Workspace", "ReplicatedStorage", "Lighting" }) do
+					local root = game:GetService(service)
+					local all = root:GetDescendants()
+					table.insert(all, root)
+					for _, o in ipairs(all) do
+						pcall(function()
+							if string.find(o:GetFullName(), "ReplicatedStorage.Data.", 1, true) then return end
+							if o:IsA("ValueBase") then add(o, "Value", o.Value) end
+							for name, value in pairs(o:GetAttributes()) do add(o, "@" .. name, value) end
+						end)
+					end
+				end
+				local text = table.concat(lines, "\n")
+				pcall(function() writefile("MoMoHub/bo_dem.txt", text) end)
+				local copy = setclipboard or toclipboard
+				local ok = copy and pcall(copy, text)
+				Fluent:Notify({ Title = "Tìm bộ đếm", Content = (#lines - 2) .. " kết quả" .. (ok and ", đã copy" or ""), Duration = 5 })
+			end,
+		})
+
 		task.spawn(function()
 			local tick2 = 0
 			while not Fluent.Unloaded do
@@ -11288,26 +11397,32 @@ end
 					end
 
 					local last = logs[#logs]
-					local passed = last and os.time() - last.time
+					local passed = last and nowTime() - last.time
 					-- bỏ lỡ vài đợt thì tự cộng tiếp chu kỳ
 					local remain = passed and CYCLE - passed % CYCLE
 					if remain then
-						local at = os.date("%H:%M", os.time() + remain)
+						local at = vnDate("%H:%M", nowTime() + remain)
 						pose.Text = "Chu Tước sau " .. clock(remain) .. "\nDự đoán lúc " .. at
 					else
 						pose.Text = "Chu Tước: chưa có mốc"
 					end
-					v[1].Text = last and os.date("%H:%M %d/%m", last.time) or "--"
+					v[1].Text = last and vnDate("%H:%M %d/%m", last.time) or "--"
 					v[2].Text = passed and clock(passed) or "--"
 					v[3].Text = last and last.island or "--"
 					v[4].Text = clock(CYCLE)
 					v[5].Text = remain and clock(remain) or "--"
 					v[6].Text = tostring(#logs)
+					nextSpawn[1].Text = remain and clock(remain) or "Chưa có mốc"
+					nextSpawn[2].Text = remain and vnDate("%H:%M", nowTime() + remain) or "--"
 				end)
 				task.wait(1)
 			end
 			if conn then conn:Disconnect() end
 			pose:Destroy()
+			arrowConn:Disconnect()
+			shaft:Destroy()
+			head:Destroy()
+			anchor:Destroy()
 		end)
 	end)()
 
