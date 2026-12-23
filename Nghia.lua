@@ -17,8 +17,6 @@ do
 
 	-- ===== NGÔN NGỮ: thêm / sửa bản dịch ở bảng này =====
 	Lib.VI = {
-		["Fish Kill Aura"] = "Kill Aura cá đang câu",
-		["Kill Aura Speed"] = "Tốc độ đánh (lần)",
 		["Hide Name and ID"] = "Ẩn tên và ID",
 		["Auto Rejoin"] = "Tự vào lại khi bị văng",
 		["Instant"] = "Ngay lập tức",
@@ -941,6 +939,7 @@ Config = {
 	AutoCastMethod = "Instant",
 	CastDelay = 1,
 	AutoMiniGame = false,
+	AutoLockBar = false,
 	BossMode = "Normal",
 	AutoBoss = false,
 	AutoSecretBoss = false,
@@ -1020,8 +1019,6 @@ Config = {
 	AutoRejoin = true,
 	AutoDefaultsApplied = false,
 	HideNameIdOn = false,
-	FishKillAura = false,
-	FishKillAuraSpeed = 3,
 	Language = "vi",
 	MinimizeKey = "LeftControl",
 	AutoUpgradeCharacter = false,
@@ -1128,8 +1125,7 @@ do
 	Config.SelectedUpgradeOptions = filtered
 end
 Config.AutoCheckSacredBeastDelay = math.clamp(math.floor(tonumber(Config.AutoCheckSacredBeastDelay) or 1), 1, 5)
--- mỗi lần load: tắt hết nút bán, phải bật tay mới bán
-Config.AutoSell = false
+-- Auto Sell được nhớ theo cài đặt đã lưu
 Config.AutoSellFull = false
 Config.AutoSellX2 = false
 -- đã bỏ 2 chức năng này: luôn tắt kể cả khi cài đặt cũ đang bật
@@ -2421,8 +2417,6 @@ end
 if cachedChar then
 	task.spawn(function()
 		StepAutoTPPos(cachedChar)
-		StepAutoFarmIsland(cachedChar)
-		StepAutoFarmMaterialBait(cachedChar)
 	end)
 end
 
@@ -2439,8 +2433,6 @@ LocalPlayer.CharacterAdded:Connect(function(newChar)
 	BossState.phase2SetupUntil = 0
 	task.wait(0.3)
 	StepAutoTPPos(newChar)
-	StepAutoFarmIsland(newChar)
-	StepAutoFarmMaterialBait(newChar)
 	if Config.FlyEnabled then
 		startFly()
 	end
@@ -2705,7 +2697,8 @@ function LockFishingBar()
 	end
 	if
 		not (
-			Config.AutoCast
+			Config.AutoLockBar
+			or Config.AutoCast
 			or Config.AutoMiniGame
 			or Config.AutoBoss
 			or Config.AutoSecretBoss
@@ -4222,11 +4215,83 @@ end)
 
 lastMinigameEndTick = 0
 
+-- vòng lặp riêng cho chiêu: chạy nhanh lúc đang kéo cá, lúc khác nghỉ để đỡ lag
 task.spawn(function()
-	local lastCastTry = 0
 	local lastSkillTry = 0
 	local skillSeqIndex = 1
 	local pendingSkillKey = nil
+	local pendingSkillSince = 0
+	while true do
+		local isMinigame = FishingGui and FishingGui.Visible or false
+		local activeSkill = Config.AutoSkill
+			or Config.AutoBoss
+			or Config.AutoSecretBoss
+			or Config.AutoVajra
+			or Config.AutoFarmIsland
+			or (Config.AutoFarmMaterialBait and isMaterialFarmCastingAllowed)
+		if not (activeSkill and isMinigame) then
+			skillSeqIndex = 1
+			pendingSkillKey = nil
+			task.wait(0.2)
+			continue
+		end
+		task.wait(0.03)
+		local now = os.clock()
+		if activeSkill then
+			local char = cachedChar
+			local order = Config.SkillOrder
+			local orderCount = type(order) == "table" and #order or 0
+			if char and orderCount > 0 then
+				if skillSeqIndex < 1 or skillSeqIndex > orderCount then
+					skillSeqIndex = 1
+				end
+
+				local readyIdx = nil
+				for step = 1, orderCount do
+					local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
+					local k = order[idx]
+					if IsSkillKeyReady(char, k) then
+						readyIdx = idx
+						break
+					end
+				end
+
+				if readyIdx then
+					skillSeqIndex = readyIdx
+					local currentKey = order[skillSeqIndex]
+					if IsGameAllowingSkill(char) and (now - lastSkillTry >= 0.05) then
+						lastSkillTry = os.clock()
+						-- giữ đúng thứ tự: gửi lại chiêu này đến khi game nhận (vào hồi chiêu)
+						if pendingSkillKey ~= currentKey then
+							pendingSkillKey = currentKey
+							pendingSkillSince = now
+						end
+						pcall(function()
+							UseSkill:FireServer(currentKey)
+						end)
+						-- quá 0.6 giây không nhận thì chuyển chiêu kế để không bị kẹt
+						if now - pendingSkillSince >= 0.6 then
+							skillSeqIndex = (skillSeqIndex % orderCount) + 1
+							pendingSkillKey = nil
+						end
+					end
+				else
+					for step = 1, orderCount do
+						local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
+						if IsSkillSlotAvailable(char, order[idx]) and not IsSkillOnCooldown(char, order[idx]) then
+							skillSeqIndex = idx
+							break
+						end
+					end
+				end
+			end
+		end
+
+	end
+end)
+
+task.spawn(function()
+	local lastCastTry = 0
 	local wasMinigameActive = false
 	local ghostMinigameCheckTick = 0
 	while task.wait(0.08) do
@@ -4271,64 +4336,10 @@ task.spawn(function()
 		if (needPauseForGive or IsCheckingSacredBeast or IsBuyingSecretRod or BossState.IsInTrial()) and not isMinigame then
 			activeCast = false
 		end
-		local activeSkill = Config.AutoSkill
-			or Config.AutoBoss
-			or Config.AutoSecretBoss
-			or Config.AutoVajra
-			or Config.AutoFarmIsland
-			or isMaterialFarmActive
-
-		if not isMinigame then
-			skillSeqIndex = 1
-			pendingSkillKey = nil
-		end
-
 		if activeReel and isMinigame then
 			pcall(function()
 				UpdateFishProgression:FireServer()
 			end)
-		end
-
-		if activeSkill and isMinigame then
-			local char = cachedChar
-			local order = Config.SkillOrder
-			local orderCount = type(order) == "table" and #order or 0
-			if char and orderCount > 0 then
-				if skillSeqIndex < 1 or skillSeqIndex > orderCount then
-					skillSeqIndex = 1
-				end
-
-				local readyIdx = nil
-				for step = 1, orderCount do
-					local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
-					local k = order[idx]
-					if IsSkillKeyReady(char, k) then
-						readyIdx = idx
-						break
-					end
-				end
-
-				if readyIdx then
-					skillSeqIndex = readyIdx
-					local currentKey = order[skillSeqIndex]
-					if IsGameAllowingSkill(char) and (now - lastSkillTry >= 0.25) then
-						lastSkillTry = os.clock()
-						pendingSkillKey = currentKey
-						pcall(function()
-							UseSkill:FireServer(currentKey)
-						end)
-						skillSeqIndex = (skillSeqIndex % orderCount) + 1
-					end
-				else
-					for step = 1, orderCount do
-						local idx = ((skillSeqIndex - 1 + (step - 1)) % orderCount) + 1
-						if IsSkillSlotAvailable(char, order[idx]) and not IsSkillOnCooldown(char, order[idx]) then
-							skillSeqIndex = idx
-							break
-						end
-					end
-				end
-			end
 		end
 
 		BossState.SyncFightState(cachedChar, isMinigame)
@@ -4340,8 +4351,6 @@ task.spawn(function()
 		else
 			if not isMinigame then
 				StepAutoTPPos(cachedChar)
-				StepAutoFarmIsland(cachedChar)
-				StepAutoFarmMaterialBait(cachedChar)
 			end
 			if activeCast and not isMinigame then
 				local minCastInterval = (Config.AutoCastMethod == "Instant") and 0.05
@@ -5843,28 +5852,12 @@ do
 end
 
 task.spawn(function()
-	local entityCheckThrottle = 0
 	while task.wait(0.4) do
 		if Config.ESPEnabled then
 			updateESP()
 		end
 		if Config.ESPSkills then
 			updateSkillESP()
-		end
-		entityCheckThrottle = entityCheckThrottle + 0.4
-		if entityCheckThrottle >= 1.2 then
-			entityCheckThrottle = 0
-			if Config.ESPMaoshan or Config.ESPTaoist or Config.ESPGodSpirit then
-				local mPart, tPart, gList = FindSpecialEntities()
-				updateEntityESP(mPart, tPart, gList)
-			else
-				clearEntityESP()
-			end
-			if Config.ESPSecretRod then
-				updateSecretRodESP()
-			else
-				clearSecretRodESP()
-			end
 		end
 	end
 end)
@@ -5874,23 +5867,37 @@ lastBuyBaitTime = 0
 
 function IsFishInventoryFull()
 	local inv = PlayerData and PlayerData:FindFirstChild("Inventory")
-	if not inv then
-		return false
+	-- sức chứa thật của túi, tự đổi khi có x2 Inventory Slots
+	local limit = PlayerData and PlayerData:FindFirstChild("InventoryLimit")
+	local maxFish = limit and tonumber(limit.Value)
+	if not inv or not maxFish or maxFish <= 0 then
+		return false, 0
 	end
-	-- đếm cá trong túi (bỏ mồi); cá Favorite vẫn chiếm chỗ
+	-- đếm cá trong túi (bỏ mồi) và cá trên thanh hotbar; cá Favorite vẫn chiếm chỗ
 	local baits = Info and Info:FindFirstChild("Bait")
 	local count, sellable = 0, 0
+	local function addFish(itemName)
+		count = count + 1
+		if not string.find(itemName, "| Favorite", 1, true) then
+			sellable = sellable + 1
+		end
+	end
 	for _, child in ipairs(inv:GetChildren()) do
-		local name = GetFishNameFromItem(child.Name)
-		if not (baits and baits:FindFirstChild(name)) then
-			count = count + 1
-			if not string.find(child.Name, "| Favorite", 1, true) then
-				sellable = sellable + 1
+		if not (baits and baits:FindFirstChild(GetFishNameFromItem(child.Name))) then
+			addFish(child.Name)
+		end
+	end
+	local hotbar = PlayerData:FindFirstChild("Hotbar")
+	if hotbar then
+		for _, slot in ipairs(hotbar:GetChildren()) do
+			local value = slot:FindFirstChild("ValueName")
+			-- cá có dạng "Tên | Cân nặng"
+			if value and string.find(value.Value, " | ", 1, true) then
+				addFish(value.Value)
 			end
 		end
 	end
-	local maxFish = Config.SellInventoryX2 and 2000 or 1000
-	return count >= maxFish and sellable > 0
+	return count >= maxFish and sellable > 0, sellable
 end
 RemotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
 
@@ -5932,6 +5939,52 @@ function DoBuyBait(baitName, amount)
 	end
 end
 
+-- đóng hộp thoại của Nana sau khi bán X2 (bấm *Leave*, không được thì ẩn)
+function CloseSellDialogue()
+	pcall(function()
+		local pg = LocalPlayer:FindFirstChild("PlayerGui")
+		local mg = pg and pg:FindFirstChild("MainGui")
+		local menu = mg and mg:FindFirstChild("Menu")
+		local dialogue = menu and menu:FindFirstChild("Dialogue")
+		if not dialogue then
+			return
+		end
+		-- chờ tối đa 3 giây cho hộp thoại hiện ra
+		local start = os.clock()
+		while not dialogue.Visible and os.clock() - start < 3 do
+			task.wait(0.1)
+		end
+		if not dialogue.Visible then
+			return
+		end
+		task.wait(0.3)
+		for _, d in ipairs(mg:GetDescendants()) do
+			if (d:IsA("TextButton") or d:IsA("TextLabel")) and d.Visible and string.find(d.Text, "Leave", 1, true) then
+				local btn = d:IsA("TextButton") and d or d:FindFirstAncestorWhichIsA("GuiButton")
+				if btn then
+					local clicked = false
+					for _, sName in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down" }) do
+						if not clicked and getconnections then
+							for _, conn in pairs(getconnections(btn[sName])) do
+								conn:Fire()
+								clicked = true
+							end
+						end
+					end
+					if not clicked and firesignal then
+						firesignal(btn.MouseButton1Click)
+					end
+					break
+				end
+			end
+		end
+		task.wait(0.5)
+		if dialogue.Visible then
+			dialogue.Visible = false
+		end
+	end)
+end
+
 task.spawn(function()
 	while task.wait(0.8) do
 		if Config.AutoSell then
@@ -5970,20 +6023,23 @@ task.spawn(function()
 						local crystal = PlayerData:FindFirstChild("Crystal")
 						if crystal and (tonumber(crystal.Value) or 0) >= 100 then
 							lastSellTime = os.clock()
+							local _, before = IsFishInventoryFull()
 							pcall(function()
 								local ev = Events:WaitForChild("ChooseDialogueOption", 9)
 								ev:FireServer("SellFish", 2, "X2Money")
 								task.wait(0.5)
 								ev:FireServer("SellFish", 1, "SellAllX2")
 							end)
+							CloseSellDialogue()
 							task.wait(5)
 							-- bán xong mà vẫn đầy: tắt để không mất Crystal liên tục
-							if IsFishInventoryFull() then
+							local _, after = IsFishInventoryFull()
+							if before and before > 0 and after >= before then
 								Config.AutoSell = false
 								pcall(function()
 									AutoSellToggleObject:SetValue(false)
 								end)
-								warn("Sell Full X2 da tat: ban xong ma kho van day")
+								warn("Sell Full X2 da tat: ban xong ma so ca khong giam")
 							end
 						end
 					end
@@ -6004,11 +6060,6 @@ task.spawn(function()
 					Config.SelectedBait,
 					math.max(1, math.floor(tonumber(Config.BaitAmount) or 1))
 				)
-			end)
-		end
-		if Config.AutoCraftRod and Config.SelectedRod ~= "" then
-			pcall(function()
-				CraftRodEvent:FireServer(Config.SelectedRod)
 			end)
 		end
 	end
@@ -6725,19 +6776,6 @@ StepSmartZengTianguoQuest = nil
 		end
 	end
 
-	pcall(function()
-		local startDialogueEvent = Events:FindFirstChild("StartDialogue")
-		if startDialogueEvent and startDialogueEvent:IsA("RemoteEvent") then
-			startDialogueEvent.OnClientEvent:Connect(function(dialogueName, npcModel)
-				if not Config.AutoZengTianguoQuest then
-					return
-				end
-				if tostring(dialogueName) == "Zeng Tianguo" or (npcModel and npcModel.Name == "Zeng Tianguo") then
-					HideZengTianguoDialogueUI()
-				end
-			end)
-		end
-	end)
 end)()
 
 StepAutoGiveFish = nil
@@ -7858,9 +7896,6 @@ task.spawn(function()
 		if Config.AutoTicketQuest then
 			StepSmartTicketQuest()
 		end
-		if Config.AutoZengTianguoQuest or Config.AutoFilterZengQuest then
-			StepSmartZengTianguoQuest()
-		end
 		if Config.AutoEquipBestBait then
 			StepAutoEquipBestBait()
 		elseif Config.AutoEquipBait then
@@ -8786,10 +8821,15 @@ end);
 			end
 			return false
 		end
+		local recordValue
 		local function heaviest()
+			if recordValue and recordValue.Parent then
+				return recordValue.Value
+			end
 			for _, root in ipairs({ PlayerData, LocalPlayer:FindFirstChild("leaderstats") }) do
 				for _, o in ipairs(root:GetDescendants()) do
 					if o:IsA("ValueBase") and isRecordName(o.Name) then
+						recordValue = o
 						return o.Value
 					end
 				end
@@ -8836,6 +8876,7 @@ end);
 		task.spawn(function()
 			while not Fluent.Unloaded do
 				pcall(function()
+					v[11].Text = tostring(heaviest() or "--") -- cá nặng nhất: cập nhật liên tục
 					if not Fluent.Shown(v[1]) then return end -- menu ẩn hoặc đang ở tab khác
 					local t = math.floor(os.clock() - started)
 					local level = PlayerData:FindFirstChild("Level")
@@ -8911,6 +8952,19 @@ end);
 		Callback = function(Value)
 			Config.AutoCast = Value
 			SaveConfig()
+		end,
+	})
+
+	Tabs.Main:AddToggle("AutoLockBarToggle", {
+		Title = "Auto Lock Bar",
+		Default = Config.AutoLockBar,
+		Callback = function(Value)
+			Config.AutoLockBar = Value
+			SaveConfig()
+			if Value then
+				BindFishingBarLock()
+				LockFishingBar()
+			end
 		end,
 	})
 
@@ -9655,50 +9709,6 @@ end);
 	end
 
 	do
-		local function ApplyInstantInteract(enabled)
-			if not enabled then
-				return
-			end
-			pcall(function()
-				for _, desc in ipairs(workspace:GetDescendants()) do
-					if desc:IsA("ProximityPrompt") then
-						desc.HoldDuration = 0
-					end
-				end
-			end)
-		end
-
-		pcall(function()
-			workspace.DescendantAdded:Connect(function(desc)
-				if Config.InstantInteract and desc:IsA("ProximityPrompt") then
-					task.wait()
-					desc.HoldDuration = 0
-				end
-			end)
-		end)
-
-		pcall(function()
-			local pps = game:GetService("ProximityPromptService")
-			pps.PromptButtonHoldBegan:Connect(function(prompt)
-				if Config.InstantInteract then
-					prompt.HoldDuration = 0
-					if fireproximityprompt then
-						fireproximityprompt(prompt)
-					end
-				end
-			end)
-		end)
-
-		if Config.InstantInteract then
-			task.spawn(function()
-				task.wait(1)
-				ApplyInstantInteract(true)
-			end)
-		end
-
-	end
-
-	do
 		local oldName = LocalPlayer.Name
 		local oldDisplayName = LocalPlayer.DisplayName
 		local oldUserId = tostring(LocalPlayer.UserId)
@@ -10001,673 +10011,6 @@ end);
 		end
 
 	end
-	(function()
-		local savedUltraProps = setmetatable({}, { __mode = "k" })
-		local ultraConns = {}
-		local ultraGeneration = 0
-		local NIL_MARKER = {}
-
-		local function RecordAndSet(inst, prop, newVal)
-			if not inst then
-				return
-			end
-			local bucket = savedUltraProps[inst]
-			if not bucket then
-				bucket = {}
-				savedUltraProps[inst] = bucket
-			end
-			if bucket[prop] == nil then
-				local ok, cur = pcall(function()
-					return inst[prop]
-				end)
-				if ok then
-					bucket[prop] = cur == nil and NIL_MARKER or cur
-				end
-			end
-			pcall(function()
-				inst[prop] = newVal
-			end)
-		end
-
-		local function DisconnectUltraConns()
-			for _, c in ipairs(ultraConns) do
-				pcall(function()
-					c:Disconnect()
-				end)
-			end
-			table.clear(ultraConns)
-		end
-
-		local function IsStarCrowManaged(inst)
-			local n = tostring(inst and inst.Name or "")
-			return string.sub(n, 1, 8) == "StarCrow"
-		end
-
-		local function ApplyUltraToInstance(inst)
-			if not inst or IsStarCrowManaged(inst) then
-				return
-			end
-			if inst:IsA("BasePart") then
-				RecordAndSet(inst, "Material", Enum.Material.SmoothPlastic)
-				RecordAndSet(inst, "Reflectance", 0)
-				RecordAndSet(inst, "CastShadow", false)
-				RecordAndSet(inst, "MaterialVariant", "")
-				if inst:IsA("MeshPart") then
-					RecordAndSet(inst, "TextureID", "")
-				end
-			elseif inst:IsA("SpecialMesh") then
-				RecordAndSet(inst, "TextureId", "")
-				RecordAndSet(inst, "VertexColor", Vector3.new(1, 1, 1))
-			elseif inst:IsA("Decal") or inst:IsA("Texture") then
-				RecordAndSet(inst, "Transparency", 1)
-				RecordAndSet(inst, "Texture", "")
-			elseif inst:IsA("SurfaceAppearance") then
-				RecordAndSet(inst, "Parent", nil)
-			elseif inst:IsA("Sky") then
-				RecordAndSet(inst, "SkyboxBk", "")
-				RecordAndSet(inst, "SkyboxDn", "")
-				RecordAndSet(inst, "SkyboxFt", "")
-				RecordAndSet(inst, "SkyboxLf", "")
-				RecordAndSet(inst, "SkyboxRt", "")
-				RecordAndSet(inst, "SkyboxUp", "")
-				RecordAndSet(inst, "CelestialBodiesShown", false)
-			elseif
-				inst:IsA("ParticleEmitter")
-				or inst:IsA("Trail")
-				or inst:IsA("Beam")
-				or inst:IsA("Smoke")
-				or inst:IsA("Fire")
-				or inst:IsA("Sparkles")
-				or inst:IsA("Highlight")
-				or inst:IsA("Light")
-				or inst:IsA("PostEffect")
-			then
-				RecordAndSet(inst, "Enabled", false)
-			elseif inst:IsA("Atmosphere") or inst:IsA("Clouds") then
-				RecordAndSet(inst, "Parent", nil)
-			elseif inst:IsA("Explosion") then
-				RecordAndSet(inst, "Visible", false)
-			end
-		end
-
-		local function RestoreUltraFPSBoost()
-			ultraGeneration = ultraGeneration + 1
-			local myGen = ultraGeneration
-			DisconnectUltraConns()
-			task.spawn(function()
-				local count = 0
-				for inst, props in pairs(savedUltraProps) do
-					if myGen ~= ultraGeneration then
-						return
-					end
-					if inst then
-						if props.Parent ~= nil then
-							local pVal = props.Parent ~= NIL_MARKER and props.Parent or nil
-							pcall(function()
-								inst.Parent = pVal
-							end)
-						end
-						for prop, orig in pairs(props) do
-							if prop ~= "Parent" then
-								local rVal = orig ~= NIL_MARKER and orig or nil
-								pcall(function()
-									inst[prop] = rVal
-								end)
-							end
-						end
-					end
-					savedUltraProps[inst] = nil
-					count = count + 1
-					if count % 350 == 0 then
-						task.wait()
-					end
-				end
-				pcall(function()
-					local s = settings()
-					s.Rendering.QualityLevel = Enum.QualityLevel.Automatic
-				end)
-				if Config.FullBright or Config.NoFog then
-					pcall(ApplyLightingSettings)
-				end
-			end)
-		end
-
-		local function EnableUltraFPSBoost()
-			ultraGeneration = ultraGeneration + 1
-			local myGen = ultraGeneration
-			DisconnectUltraConns()
-			task.spawn(function()
-				pcall(function()
-					if setfpscap then
-						setfpscap(999)
-					end
-				end)
-				pcall(function()
-					local s = settings()
-					s.Rendering.QualityLevel = Enum.QualityLevel.Level01
-					s.Rendering.MeshPartDetailLevel = Enum.MeshPartDetailLevel.Level01
-				end)
-				RecordAndSet(Lighting, "GlobalShadows", false)
-				RecordAndSet(Lighting, "FogEnd", 9e9)
-				RecordAndSet(Lighting, "FogStart", 9e9)
-				RecordAndSet(Lighting, "ShadowSoftness", 0)
-				RecordAndSet(Lighting, "EnvironmentDiffuseScale", 0)
-				RecordAndSet(Lighting, "EnvironmentSpecularScale", 0)
-
-				local terrain = workspace:FindFirstChildOfClass("Terrain")
-				if terrain then
-					RecordAndSet(terrain, "Decoration", false)
-					RecordAndSet(terrain, "WaterWaveSize", 0)
-					RecordAndSet(terrain, "WaterWaveSpeed", 0)
-					RecordAndSet(terrain, "WaterReflectance", 0)
-					RecordAndSet(terrain, "WaterTransparency", 1)
-					RecordAndSet(terrain, "WaterColor", Color3.fromRGB(245, 245, 245))
-				end
-
-				local function WatchContainer(container)
-					table.insert(
-						ultraConns,
-						container.DescendantAdded:Connect(function(child)
-							if Config.UltraFPSBoost and myGen == ultraGeneration then
-								task.defer(function()
-									if Config.UltraFPSBoost then
-										pcall(ApplyUltraToInstance, child)
-									end
-								end)
-							end
-						end)
-					)
-				end
-
-				WatchContainer(workspace)
-				WatchContainer(Lighting)
-
-				local count = 0
-				for _, container in ipairs({ Lighting, workspace }) do
-					for _, desc in ipairs(container:GetDescendants()) do
-						if myGen ~= ultraGeneration or not Config.UltraFPSBoost then
-							return
-						end
-						pcall(ApplyUltraToInstance, desc)
-						count = count + 1
-						if count % 300 == 0 then
-							task.wait()
-						end
-					end
-				end
-
-				pcall(function()
-					collectgarbage("collect")
-				end)
-			end)
-		end
-
-		if Config.UltraFPSBoost then
-			EnableUltraFPSBoost()
-		end
-	end)()
-
-	do
-		local fakeConns = {}
-		local hookedLabels = setmetatable({}, { __mode = "k" })
-		local origLabelTexts = setmetatable({}, { __mode = "k" })
-		local lastFakeTexts = setmetatable({}, { __mode = "k" })
-		local updatingLabels = setmetatable({}, { __mode = "k" })
-		local hookedBars = setmetatable({}, { __mode = "k" })
-		local origBarSizes = setmetatable({}, { __mode = "k" })
-		local updatingBars = setmetatable({}, { __mode = "k" })
-
-		local FAKE_RAW = "99999999"
-		local FAKE_FORMATTED = "99,999,999"
-
-		local function ComputeFakeTextForKind(kind, baseRealText)
-			if kind == "Cash" or kind == "Gems" or kind == "Tickets" or kind == "Orbs" then
-				return FAKE_FORMATTED
-			elseif kind == "LevelBar" then
-				local src = tostring(baseRealText or "")
-				local replaced, count = string.gsub(src, "^(%s*[Ll]evel%s*:%s*)[%d,]+", "%1" .. FAKE_RAW, 1)
-				replaced = string.gsub(replaced, "%[[%d,%s]+/[%d,%s]+%]", "[" .. FAKE_RAW .. "/" .. FAKE_RAW .. "]")
-				replaced = string.gsub(replaced, "([%d,]+)%s*/%s*([%d,]+)", FAKE_RAW .. "/" .. FAKE_RAW)
-				if count > 0 then
-					return replaced
-				end
-				return "Level: " .. FAKE_RAW .. " [" .. FAKE_RAW .. "/" .. FAKE_RAW .. "]"
-			elseif kind == "ExpOnly" then
-				local src = tostring(baseRealText or "")
-				local replaced, count = string.gsub(src, "[%d,]+%s*/%s*[%d,]+", FAKE_RAW .. "/" .. FAKE_RAW, 1)
-				if count > 0 then
-					return replaced
-				end
-				return FAKE_RAW .. "/" .. FAKE_RAW
-			elseif kind == "LevelRaw" then
-				return FAKE_RAW
-			end
-			return nil
-		end
-
-		local function IsInsidePopupMenu(inst, mainGui)
-			local cur = inst.Parent
-			while cur and cur ~= mainGui do
-				local n = cur.Name
-				if n == "Menu" or n == "Fishing" or n == "Dialogue" or n == "Shop" or n == "Quest" or n == "Index" then
-					return true
-				end
-				cur = cur.Parent
-			end
-			return false
-		end
-
-		local function ClassifyStatLabel(lbl, mainGui)
-			if not lbl or not lbl:IsA("TextLabel") then
-				return nil
-			end
-			if IsInsidePopupMenu(lbl, mainGui) then
-				return nil
-			end
-
-			local mainFrame = mainGui:FindFirstChild("Main")
-			local statsFrame = (mainFrame and mainFrame:FindFirstChild("Stats")) or mainGui:FindFirstChild("Stats")
-			if statsFrame and lbl:IsDescendantOf(statsFrame) then
-				local cur = lbl
-				while cur and cur.Parent ~= statsFrame do
-					cur = cur.Parent
-				end
-				if cur then
-					local entryLower = string.lower(cur.Name)
-					if string.find(entryLower, "cash", 1, true) or string.find(entryLower, "money", 1, true) or string.find(entryLower, "coin", 1, true) then
-						return "Cash"
-					elseif string.find(entryLower, "crystal", 1, true) or string.find(entryLower, "gem", 1, true) or string.find(entryLower, "diamond", 1, true) then
-						return "Gems"
-					elseif string.find(entryLower, "ticket", 1, true) then
-						return "Tickets"
-					elseif string.find(entryLower, "orb", 1, true) or string.find(entryLower, "essence", 1, true) then
-						return "Orbs"
-					end
-				end
-			end
-
-			local rawText = tostring(origLabelTexts[lbl] or lbl.Text or "")
-			local lowerText = string.lower(rawText)
-			if
-				string.find(lowerText, "unlock", 1, true)
-				or string.find(lowerText, "friend", 1, true)
-				or string.find(lowerText, "boost", 1, true)
-				or string.find(lowerText, "luck", 1, true)
-			then
-				return nil
-			end
-
-			if string.match(lowerText, "^%s*level%s*:%s*[%d,]+") then
-				return "LevelBar"
-			end
-
-			local fullLower = string.lower(lbl:GetFullName())
-			local isBottomLeftHud = lbl.AbsolutePosition.X <= 420
-			local hasDigit = string.find(rawText, "%d") ~= nil
-
-			if
-				(string.find(fullLower, "level", 1, true) or string.find(fullLower, "exp", 1, true) or string.find(fullLower, "xp", 1, true))
-				and string.match(lowerText, "^[%s%[]*[%d,]+%s*/%s*[%d,]+[%s%]]*$")
-			then
-				return "ExpOnly"
-			end
-
-			if ((mainFrame and lbl:IsDescendantOf(mainFrame)) or isBottomLeftHud) and hasDigit then
-				if string.find(fullLower, "cash", 1, true) or string.find(fullLower, "money", 1, true) or string.find(fullLower, "coin", 1, true) then
-					return "Cash"
-				elseif string.find(fullLower, "crystal", 1, true) or string.find(fullLower, "gem", 1, true) or string.find(fullLower, "diamond", 1, true) then
-					return "Gems"
-				elseif string.find(fullLower, "ticket", 1, true) then
-					return "Tickets"
-				elseif string.find(fullLower, "essenceorb", 1, true) or string.find(fullLower, "essence", 1, true) or string.find(fullLower, ".orb", 1, true) then
-					return "Orbs"
-				elseif string.find(fullLower, ".level", 1, true) and not isBottomLeftHud then
-					return "LevelRaw"
-				end
-			end
-
-			return nil
-		end
-
-		local function HookExpFillBarNearLabel(lbl)
-			local container = lbl and lbl.Parent
-			if not container or not container:IsA("GuiObject") then
-				return
-			end
-			for _, child in ipairs(container:GetChildren()) do
-				if child:IsA("Frame") then
-					local cLower = string.lower(child.Name)
-					local sz = child.Size
-					local isNameMatch = string.find(cLower, "bar", 1, true)
-						or string.find(cLower, "fill", 1, true)
-						or string.find(cLower, "exp", 1, true)
-						or string.find(cLower, "xp", 1, true)
-						or string.find(cLower, "progress", 1, true)
-					local isShapeMatch = child.BackgroundTransparency < 0.85
-						and sz.X.Offset == 0
-						and sz.X.Scale >= 0
-						and sz.X.Scale <= 1
-						and sz.Y.Scale >= 0.6
-					if isNameMatch or isShapeMatch then
-						if origBarSizes[child] == nil then
-							origBarSizes[child] = sz
-						end
-						local baseSz = origBarSizes[child]
-						local fullSz = UDim2.new(1, 0, baseSz.Y.Scale, baseSz.Y.Offset)
-						if child.Size ~= fullSz then
-							updatingBars[child] = true
-							child.Size = fullSz
-							updatingBars[child] = false
-						end
-						if not hookedBars[child] then
-							hookedBars[child] = true
-							local bConn = child:GetPropertyChangedSignal("Size"):Connect(function()
-								if updatingBars[child] or not Config.FakeStats then
-									return
-								end
-								local curSz = child.Size
-								local targetSz = UDim2.new(1, 0, curSz.Y.Scale, curSz.Y.Offset)
-								if curSz ~= targetSz then
-									origBarSizes[child] = curSz
-									updatingBars[child] = true
-									child.Size = targetSz
-									updatingBars[child] = false
-								end
-							end)
-							table.insert(fakeConns, bConn)
-						end
-					end
-				end
-			end
-		end
-
-		local function ApplyFakeToSingleLabel(lbl, kind)
-			if not lbl or not lbl.Parent or not kind then
-				return
-			end
-			if kind == "LevelBar" or kind == "ExpOnly" then
-				HookExpFillBarNearLabel(lbl)
-			end
-			if origLabelTexts[lbl] == nil then
-				origLabelTexts[lbl] = lbl.Text
-			end
-			local newText = ComputeFakeTextForKind(kind, origLabelTexts[lbl])
-			if newText and lbl.Text ~= newText then
-				updatingLabels[lbl] = true
-				lastFakeTexts[lbl] = newText
-				lbl.Text = newText
-				updatingLabels[lbl] = false
-			elseif newText then
-				lastFakeTexts[lbl] = newText
-			end
-
-			if not hookedLabels[lbl] then
-				hookedLabels[lbl] = kind
-				local conn = lbl:GetPropertyChangedSignal("Text"):Connect(function()
-					if updatingLabels[lbl] or not Config.FakeStats then
-						return
-					end
-					local curText = lbl.Text
-					if curText ~= lastFakeTexts[lbl] then
-						origLabelTexts[lbl] = curText
-						local refreshed = ComputeFakeTextForKind(hookedLabels[lbl], origLabelTexts[lbl])
-						if refreshed and lbl.Text ~= refreshed then
-							updatingLabels[lbl] = true
-							lastFakeTexts[lbl] = refreshed
-							lbl.Text = refreshed
-							updatingLabels[lbl] = false
-						end
-					end
-				end)
-				table.insert(fakeConns, conn)
-			else
-				hookedLabels[lbl] = kind
-			end
-		end
-
-		local function RefreshAllFakeStats()
-			if not Config.FakeStats then
-				return
-			end
-			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			local mg = (pg and pg:FindFirstChild("MainGui")) or MainGui
-			if not mg then
-				return
-			end
-			for _, desc in ipairs(mg:GetDescendants()) do
-				if desc:IsA("TextLabel") then
-					local kind = hookedLabels[desc] or ClassifyStatLabel(desc, mg)
-					if kind then
-						ApplyFakeToSingleLabel(desc, kind)
-					end
-				end
-			end
-		end
-
-		local function EnableFakeStats()
-			for _, c in ipairs(fakeConns) do
-				pcall(function()
-					c:Disconnect()
-				end)
-			end
-			table.clear(fakeConns)
-			table.clear(hookedLabels)
-			table.clear(hookedBars)
-
-			RefreshAllFakeStats()
-
-			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			if pg then
-				local mg = pg:FindFirstChild("MainGui")
-				if mg then
-					local dConn = mg.DescendantAdded:Connect(function(desc)
-						if not Config.FakeStats then
-							return
-						end
-						if desc:IsA("TextLabel") then
-							task.defer(function()
-								if Config.FakeStats and desc and desc.Parent then
-									local kind = ClassifyStatLabel(desc, mg)
-									if kind then
-										ApplyFakeToSingleLabel(desc, kind)
-									end
-								end
-							end)
-						end
-					end)
-					table.insert(fakeConns, dConn)
-				end
-
-				local pgConn = pg.ChildAdded:Connect(function(child)
-					if Config.FakeStats and child.Name == "MainGui" then
-						task.delay(0.3, function()
-							if Config.FakeStats then
-								EnableFakeStats()
-							end
-						end)
-					end
-				end)
-				table.insert(fakeConns, pgConn)
-			end
-		end
-
-		local function DisableFakeStats()
-			for _, c in ipairs(fakeConns) do
-				pcall(function()
-					c:Disconnect()
-				end)
-			end
-			table.clear(fakeConns)
-			table.clear(hookedLabels)
-			table.clear(hookedBars)
-
-			for lbl, orig in pairs(origLabelTexts) do
-				pcall(function()
-					if lbl and lbl.Parent then
-						updatingLabels[lbl] = true
-						lbl.Text = orig
-						updatingLabels[lbl] = false
-					end
-				end)
-			end
-			for bar, origSz in pairs(origBarSizes) do
-				pcall(function()
-					if bar and bar.Parent then
-						updatingBars[bar] = true
-						bar.Size = origSz
-						updatingBars[bar] = false
-					end
-				end)
-			end
-			table.clear(origLabelTexts)
-			table.clear(lastFakeTexts)
-			table.clear(origBarSizes)
-		end
-
-		if Config.FakeStats then
-			task.spawn(function()
-				task.wait(0.8)
-				if Config.FakeStats then
-					EnableFakeStats()
-				end
-			end)
-		end
-	end
-
-	do
-		local CoreGui = game:GetService("CoreGui")
-		local screenOverlay = CoreGui:FindFirstChild("StarCrow_ScreenOverlay")
-		if screenOverlay then
-			pcall(function()
-				screenOverlay:Destroy()
-			end)
-		end
-		screenOverlay = Instance.new("ScreenGui")
-		screenOverlay.Name = "StarCrow_ScreenOverlay"
-		screenOverlay.IgnoreGuiInset = true
-		screenOverlay.ResetOnSpawn = false
-		screenOverlay.DisplayOrder = -100
-		screenOverlay.Enabled = false
-		pcall(function()
-			screenOverlay.Parent = CoreGui
-		end)
-		if not screenOverlay.Parent then
-			screenOverlay.Parent = LocalPlayer:WaitForChild("PlayerGui")
-		end
-
-		local screenFrame = Instance.new("Frame")
-		screenFrame.Size = UDim2.fromScale(1, 1)
-		screenFrame.BackgroundColor3 = Color3.new(0, 0, 0)
-		screenFrame.BackgroundTransparency = 0
-		screenFrame.BorderSizePixel = 0
-		screenFrame.Active = false
-		screenFrame.ZIndex = -1
-		screenFrame.Parent = screenOverlay
-
-		local function ensureFluentOnTop()
-			pcall(function()
-				if Fluent and Fluent.GUI then
-					Fluent.GUI.DisplayOrder = 5000
-				end
-			end)
-			pcall(function()
-				local parentList = { game:GetService("CoreGui") }
-				if gethui then
-					table.insert(parentList, gethui())
-				end
-				for _, root in ipairs(parentList) do
-					for _, g in ipairs(root:GetChildren()) do
-						if g:IsA("ScreenGui") and g ~= screenOverlay and g.Name ~= "StarCrow_ScreenOverlay" and g.Name ~= "StarCrow_LogoGui" then
-							g.DisplayOrder = 5000
-						end
-					end
-				end
-			end)
-		end
-
-		local function updateScreenOverlay()
-			screenOverlay.Enabled = Config.BlackScreen == true
-			if Config.BlackScreen then
-				ensureFluentOnTop()
-			end
-		end
-
-		if Config.BlackScreen then
-			updateScreenOverlay()
-		end
-
-		local gameUiHideState = { items = {} }
-		local function rememberGameUiState(inst)
-			if not inst or gameUiHideState.items[inst] then
-				return
-			end
-			gameUiHideState.items[inst] = {
-				visible = inst:IsA("GuiObject") and inst.Visible or nil,
-				enabled = inst:IsA("LayerCollector") and inst.Enabled or nil,
-			}
-		end
-
-		local function RequestHideUI()
-			local pGui = LocalPlayer:FindFirstChild("PlayerGui")
-			local mGui = pGui and pGui:FindFirstChild("MainGui")
-			if not mGui then
-				return
-			end
-			for _, item in ipairs(mGui:GetChildren()) do
-				if item.Name ~= "Fishing" then
-					rememberGameUiState(item)
-					if item:IsA("GuiObject") then
-						item.Visible = false
-					elseif item:IsA("LayerCollector") then
-						item.Enabled = false
-					end
-				end
-			end
-		end
-
-		local function RequestShowUI()
-			for key, entry in pairs(gameUiHideState.items) do
-				if key and key.Parent then
-					if key:IsA("GuiObject") and entry.visible ~= nil then
-						key.Visible = entry.visible
-					end
-					if key:IsA("LayerCollector") and entry.enabled ~= nil then
-						key.Enabled = entry.enabled
-					end
-				end
-			end
-		end
-
-		local mainGuiConn = nil
-		local function SetupHideUIWatcher()
-			local pGui = LocalPlayer:FindFirstChild("PlayerGui")
-			local mGui = pGui and pGui:FindFirstChild("MainGui")
-			if mGui and not mainGuiConn then
-				mainGuiConn = mGui.ChildAdded:Connect(function(item)
-					if Config.HideGameUI and item.Name ~= "Fishing" then
-						task.wait()
-						rememberGameUiState(item)
-						if item:IsA("GuiObject") then
-							item.Visible = false
-						elseif item:IsA("LayerCollector") then
-							item.Enabled = false
-						end
-					end
-				end)
-			end
-		end
-
-		if Config.HideGameUI then
-			task.spawn(function()
-				task.wait(1)
-				if Config.HideGameUI then
-					RequestHideUI()
-					SetupHideUIWatcher()
-				end
-			end)
-		end
-	end
-
 	Tabs.Upgrade:AddSection("Upgrade Character")
 
 	local upgradeOptionKeys = { "Cash", "Level", "Crystal", "Ticket" }
@@ -10998,7 +10341,7 @@ end);
 	})
 
 	do
-		-- tên hiển thị -> chế độ bán; bán khi đầy tính theo kho 1000 cá
+		-- tên hiển thị -> chế độ bán; bán khi đầy tính theo InventoryLimit của game
 		Config.SellInventoryX2 = false
 		local modes = {
 			{ "Delay", "Delay" },
@@ -11767,42 +11110,206 @@ end
 		end
 	end)
 
-	-- Kill Aura: chỉ đánh con cá mình đang câu, gửi lượt kéo nhanh hơn bình thường
-	Tabs.Main:AddSection("Kill Aura")
-	Tabs.Main:AddToggle("FishKillAuraToggle", {
-		Title = "Fish Kill Aura",
-		Default = Config.FishKillAura,
-		Callback = function(Value)
-			Config.FishKillAura = Value
-			SaveConfig()
-		end,
-	})
-	Tabs.Main:AddSlider("FishKillAuraSpeedSlider", {
-		Title = "Kill Aura Speed",
-		Default = Config.FishKillAuraSpeed,
-		Min = 2,
-		Max = 10,
-		Rounding = 0,
-		Callback = function(Value)
-			Config.FishKillAuraSpeed = Value
-			SaveConfig()
-		end,
-	})
-	task.spawn(function()
-		while not Fluent.Unloaded do
-			if Config.FishKillAura then
-				local char = LocalPlayer.Character
-				if char and char:GetAttribute("Fishing") and FishingGui and FishingGui.Visible then
-					for _ = 1, tonumber(Config.FishKillAuraSpeed) or 3 do
+	-- ===== LOG CHU TƯỚC: chỉ đọc chữ trên màn hình, không dịch chuyển, không tự bấm =====
+	;(function()
+		local HttpService = game:GetService("HttpService")
+		local FILE = "MoMoHub/log_chu_tuoc.json"
+		local logs = {}
+		pcall(function()
+			if isfile and isfile(FILE) then
+				logs = HttpService:JSONDecode(readfile(FILE))
+			end
+		end)
+		if type(logs) ~= "table" then logs = {} end
+
+		local function save()
+			pcall(function()
+				if makefolder and isfolder and not isfolder("MoMoHub") then makefolder("MoMoHub") end
+				writefile(FILE, HttpService:JSONEncode(logs))
+			end)
+		end
+
+		local function record(island)
+			local now = os.time()
+			local last = logs[#logs]
+			-- cùng một đợt thì không ghi hai lần (5 phút)
+			if last and now - last.time < 300 then
+				if last.island == "?" and island ~= "?" then last.island = island save() end
+				return
+			end
+			table.insert(logs, { time = now, island = island })
+			while #logs > 50 do table.remove(logs, 1) end
+			save()
+		end
+
+		local function islandOf(text)
+			local _, name = GetSacredBeastIslandCFrame(text)
+			return (name and name ~= "Unknown") and name or "?"
+		end
+
+		local function check(text)
+			local lower = string.lower(tostring(text or ""))
+			if string.find(lower, "birdblood", 1, true) then return end -- tên vật phẩm, không phải thánh thú
+			if not (string.find(lower, "vermilion bird", 1, true) or string.find(lower, "sacred beast", 1, true)) then return end
+			for _, word in ipairs({ "appear", "spawn", "descend", "arrive" }) do
+				if string.find(lower, word, 1, true) then
+					record(islandOf(text))
+					return
+				end
+			end
+		end
+
+		-- tin nhắn hệ thống trong khung chat (bỏ qua chat của người chơi)
+		local conn
+		pcall(function()
+			conn = game:GetService("TextChatService").MessageReceived:Connect(function(msg)
+				if not msg.TextSource then pcall(check, msg.Text) end
+			end)
+		end)
+
+		Tabs.Boss:AddSection("Log Chu Tước")
+		local v = Tabs.Boss:AddGrid({
+			{ "Lần gần nhất", Color3.fromRGB(255, 217, 90) },
+			{ "Đã qua", Color3.fromRGB(255, 255, 255) },
+			{ "Đảo", Color3.fromRGB(120, 220, 255) },
+			{ "Chu kỳ", Color3.fromRGB(255, 140, 200) },
+			{ "Còn khoảng", Color3.fromRGB(140, 255, 160) },
+			{ "Số lần ghi", Color3.fromRGB(255, 255, 255) },
+		}, "Dự đoán tính từ lần ghi gần nhất, chu kỳ 4 tiếng")
+
+		Tabs.Boss:AddButton({
+			Title = "Ghi lần xuất hiện ngay",
+			Description = "Bấm khi bạn thấy Chu Tước mà log chưa tự ghi",
+			Callback = function() record("?") end,
+		})
+		local scans = {} -- kết quả các lần quét trong phiên này
+
+		Tabs.Boss:AddButton({
+			Title = "Quét dữ liệu thánh thú",
+			Description = "Ghi ra MoMoHub/thanh_thu.txt (chỉ đọc)",
+			Callback = function()
+				local keys = { "beast", "vermilion", "phoenix", "bird", "spawn", "timer", "cooldown", "nextspawn" }
+				local function match(name)
+					name = string.lower(name)
+					for _, k in ipairs(keys) do
+						if string.find(name, k, 1, true) then return true end
+					end
+					return false
+				end
+				local lines = {}
+				for _, root in ipairs({ workspace, game:GetService("ReplicatedStorage") }) do
+					for _, o in ipairs(root:GetDescendants()) do
 						pcall(function()
-							UpdateFishProgression:FireServer()
+							if match(o.Name) then
+								local value = o:IsA("ValueBase") and (" = " .. tostring(o.Value)) or ""
+								table.insert(lines, o:GetFullName() .. " [" .. o.ClassName .. "]" .. value)
+							end
+							for name, value in pairs(o:GetAttributes()) do
+								if match(name) or match(o.Name) then
+									table.insert(lines, o:GetFullName() .. " @" .. name .. " = " .. tostring(value))
+								end
+							end
+							if o:IsA("TextLabel") and (match(o.Text) or string.find(o.Text, "%d+:%d%d")) then
+								table.insert(lines, o:GetFullName() .. " text = " .. o.Text)
+							end
 						end)
 					end
 				end
-			end
-			task.wait(0.08)
+				table.insert(scans, "===== Lần " .. (#scans + 1) .. " lúc " .. os.date("%H:%M:%S %d/%m") .. " =====\n" .. table.concat(lines, "\n"))
+				local saved = pcall(function()
+					if makefolder and isfolder and not isfolder("MoMoHub") then makefolder("MoMoHub") end
+					writefile("MoMoHub/thanh_thu.txt", table.concat(scans, "\n\n"))
+				end)
+				Fluent:Notify({ Title = "Quét xong lần " .. #scans, Content = #lines .. " dòng" .. (saved and ", đã lưu file" or ", không lưu được file"), Duration = 5 })
+			end,
+		})
+		Tabs.Boss:AddButton({
+			Title = "Copy kết quả quét",
+			Description = "Copy tất cả các lần đã quét",
+			Callback = function()
+				local copy = setclipboard or toclipboard
+				local msg = "Chưa quét lần nào"
+				if #scans > 0 then
+					local ok = copy and pcall(copy, table.concat(scans, "\n\n"))
+					msg = ok and ("Đã copy " .. #scans .. " lần quét") or "Executor không hỗ trợ copy"
+				end
+				Fluent:Notify({ Title = "Quét thánh thú", Content = msg, Duration = 5 })
+			end,
+		})
+		Tabs.Boss:AddButton({
+			Title = "Xóa log Chu Tước",
+			Callback = function() logs = {} save() end,
+		})
+
+		local function clock(sec)
+			sec = math.max(0, math.floor(sec))
+			return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60)
 		end
-	end)
+
+		local CYCLE = 4 * 3600 -- thánh thú xuất hiện 4 tiếng một lần
+
+		-- bảng Pose nổi trên màn hình
+		local pose = Instance.new("TextLabel")
+		pose.AnchorPoint = Vector2.new(0.5, 0)
+		pose.Position = UDim2.new(0.5, 0, 0, 40)
+		pose.Size = UDim2.fromOffset(230, 46)
+		pose.BackgroundColor3 = Color3.fromRGB(8, 8, 11)
+		pose.BackgroundTransparency = 0.25
+		pose.TextColor3 = Color3.fromRGB(255, 217, 90)
+		pose.Font = Enum.Font.GothamBold
+		pose.TextSize = 13
+		pose.Text = "Chu Tước: chưa có mốc"
+		pose.Parent = Fluent.GUI
+		Instance.new("UICorner", pose).CornerRadius = UDim.new(0, 8)
+
+		Tabs.Boss:AddToggle("ChuTuocPose", {
+			Title = "Hiện Pose Chu Tước",
+			Default = true,
+			Callback = function(on) pose.Visible = on end,
+		})
+
+		task.spawn(function()
+			local tick2 = 0
+			while not Fluent.Unloaded do
+				pcall(function()
+					-- lời thoại NPC khi bạn tự nói chuyện với Chu Tianjiao
+					local talk = ReadChuDialogueFromGui()
+					if talk and IsSacredBeastAppeared(talk) then record(islandOf(talk)) end
+
+					-- thông báo hiện trên màn hình (quét mỗi 2 giây)
+					tick2 = tick2 + 1
+					local pg = LocalPlayer:FindFirstChild("PlayerGui")
+					if pg and tick2 % 2 == 0 then
+						for _, o in ipairs(pg:GetDescendants()) do
+							if o:IsA("TextLabel") and o.Visible and not o:IsDescendantOf(Fluent.GUI) then
+								check(o.Text)
+							end
+						end
+					end
+
+					local last = logs[#logs]
+					local passed = last and os.time() - last.time
+					-- bỏ lỡ vài đợt thì tự cộng tiếp chu kỳ
+					local remain = passed and CYCLE - passed % CYCLE
+					if remain then
+						local at = os.date("%H:%M", os.time() + remain)
+						pose.Text = "Chu Tước sau " .. clock(remain) .. "\nDự đoán lúc " .. at
+					else
+						pose.Text = "Chu Tước: chưa có mốc"
+					end
+					v[1].Text = last and os.date("%H:%M %d/%m", last.time) or "--"
+					v[2].Text = passed and clock(passed) or "--"
+					v[3].Text = last and last.island or "--"
+					v[4].Text = clock(CYCLE)
+					v[5].Text = remain and clock(remain) or "--"
+					v[6].Text = tostring(#logs)
+				end)
+				task.wait(1)
+			end
+			if conn then conn:Disconnect() end
+			pose:Destroy()
+		end)
+	end)()
 
 	Window:SelectTab(1)
 end)()
