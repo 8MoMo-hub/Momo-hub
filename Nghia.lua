@@ -215,8 +215,7 @@ do
 		["Heaviest Fish"] = "Cá nặng nhất",
 		["Base HP"] = "Máu gốc",
 		["Auto Cast"] = "Tự thả câu",
-		["Auto Assist Fishing (EXP)"] = "Tự ké cần (nhận EXP)",
-		["Assist: Allow Flying"] = "Ké: cho phép bay tới",
+		["Auto Assist Fishing (EXP)"] = "Tự ké câu (EXP)",
 		["Cast Method"] = "Kiểu thả câu",
 		["Cast Delay Sec"] = "Trễ thả câu (giây)",
 		["Auto Skill"] = "Tự dùng chiêu",
@@ -1241,9 +1240,8 @@ UpgradeCharacterEvent = Events:WaitForChild("UpgradeCharacter", 9e9)
 Config = {
 	TigerRunSeconds = 80,
 	AutoCast = false,
+	AutoAssist = false,
 	AutoCastMethod = "Instant",
-	AutoKeCan = false,
-	KeCanFly = false,
 	CastDelay = 1,
 	AutoMiniGame = false,
 	AutoLockBar = false,
@@ -1956,184 +1954,6 @@ task.spawn(function()
 	end
 end)
 
--- ===== Auto ké cần: tìm người đang có cá cắn câu rồi thả cần vào chỗ họ để nhận EXP =====
-KeCan = { busy = false, running = false, status = "Đang tắt", count = 0, exp = 0, own = 0, noExp = 0, skip = {}, seen = {}, last = {} }
-
-function KeCan.FishId(player)
-	local id = player:GetAttribute("FishID")
-	id = id ~= nil and tostring(id) or ""
-	if id == "" or id == "0" then return nil end
-	return id
-end
-
-function KeCan.SelfFishing()
-	local char = LocalPlayer.Character
-	return (char and char:GetAttribute("Fishing") == true) or (FishingGui and FishingGui.Visible) or false
-end
-
--- chụp Level/EXP trong dữ liệu của mình; khác đi tức là đã được cộng
-function KeCan.ExpSnapshot()
-	local names = { level = true, exp = true, xp = true, experience = true }
-	local parts = {}
-	for _, v in ipairs(PlayerData:GetDescendants()) do
-		if v:IsA("ValueBase") and (names[string.lower(v.Name)] or string.lower(v.Parent.Name) == "level") then
-			table.insert(parts, v:GetFullName() .. "=" .. tostring(v.Value))
-		end
-	end
-	table.sort(parts)
-	return table.concat(parts, ";")
-end
-
-function KeCan.PickTarget()
-	local now, count = os.clock(), 0
-	local best, bestLast, bestSeen
-	for _, player in ipairs(Players:GetPlayers()) do
-		local id = player ~= LocalPlayer and KeCan.FishId(player)
-		local char = id and player.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if root and (char:GetAttribute("Fishing") == true or (FishesFolder and FishesFolder:FindFirstChild(id))) then
-			count += 1
-			KeCan.seen[id] = KeCan.seen[id] or now
-			if (KeCan.skip[id] or 0) <= now then
-				local last = KeCan.last[player.Name] or 0
-				-- xoay vòng cả server: ai lâu chưa được ké thì tới trước, bằng nhau thì cá mới cắn trước
-				if not best or last < bestLast or (last == bestLast and KeCan.seen[id] > bestSeen) then
-					best, bestLast, bestSeen = { player = player, id = id, root = root }, last, KeCan.seen[id]
-				end
-			end
-		end
-	end
-	KeCan.count = count
-	return best
-end
-
--- "joined" = vào đúng cá của họ, "own" = cá riêng, "waiting" = phao đang chờ, "none" = server không nhận
-function KeCan.Cast(cf, fishId)
-	local old = KeCan.FishId(LocalPlayer)
-	FishingEvent:FireServer(cf)
-	local t0 = os.clock()
-	while Config.AutoKeCan and os.clock() - t0 < 3.5 do
-		task.wait(0.1)
-		local mine = KeCan.FishId(LocalPlayer)
-		if mine == fishId and KeCan.SelfFishing() then return "joined" end
-		if mine and mine ~= old and mine ~= fishId then return "own" end
-	end
-	return KeCan.SelfFishing() and "waiting" or "none"
-end
-
--- thu cần; false nếu không thu được
-function KeCan.Retract()
-	if not KeCan.SelfFishing() then return true end
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if not root then return false end
-	FishingEvent:FireServer(root.CFrame)
-	local t0 = os.clock()
-	while os.clock() - t0 < 2 do
-		task.wait(0.1)
-		if not KeCan.SelfFishing() then return true end
-	end
-	return false
-end
-
-function KeCan.WaitEnd(target, joined)
-	local t0, idle = os.clock(), nil
-	while Config.AutoKeCan and os.clock() - t0 < 300 do
-		task.wait(0.2)
-		if KeCan.SelfFishing() then
-			idle = nil
-			-- cá ké đã xong, hoặc phao chờ 40 giây không có cá: thu cần, xoay sang người khác
-			if not (FishingGui and FishingGui.Visible) then
-				local over = joined and KeCan.FishId(target.player) ~= target.id
-				if (over and os.clock() - t0 > 8) or (not joined and os.clock() - t0 > 40) then
-					KeCan.Retract()
-				end
-			end
-		else
-			idle = idle or os.clock()
-			if os.clock() - idle > 1 then return end
-		end
-	end
-end
-
-function KeCan.Step()
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not root or not hum or hum.Health <= 0 then KeCan.busy = false return end
-	RefreshGuiCache()
-	if IsBuyingSecretRod or IsCheckingSacredBeast or IsGivingEventFish
-		or BossState.IsPriorityActive(char, FishingGui and FishingGui.Visible) then
-		KeCan.busy, KeCan.status = false, "Tạm dừng: đang chạy chức năng khác"
-		return
-	end
-	local target = KeCan.PickTarget()
-	KeCan.busy = target ~= nil -- giữ chỗ: Auto Cast không thả cần riêng lúc này
-	if not target then KeCan.status = "Đang chờ người có cá cắn câu" return end
-	if KeCan.SelfFishing() then KeCan.status = "Chờ mẻ đang câu xong" return end
-	if char:GetAttribute("Type") ~= "Fishing Rod" then
-		KeCan.status = "Đang lấy cần"
-		ToggleHotbar:InvokeServer("1")
-		task.wait(0.4)
-		return
-	end
-
-	local who = target.player.DisplayName
-	local before, origin = KeCan.ExpSnapshot(), root.CFrame
-	local moved = false
-	KeCan.last[target.player.Name] = os.clock()
-	KeCan.skip[target.id] = os.clock() + 20
-	KeCan.status = "Đang thả ké: " .. who
-	-- gửi vị trí ngay sau lưng người đó; nhân vật mình đứng yên
-	local result = KeCan.Cast(target.root.CFrame * CFrame.new(0, 0, 3), target.id)
-	-- chỉ bay khi người dùng tự bật
-	if result ~= "joined" and Config.AutoKeCan and Config.KeCanFly
-		and KeCan.FishId(target.player) == target.id and target.root.Parent and KeCan.Retract() then
-		moved = true
-		root.CFrame = target.root.CFrame * CFrame.new(0, 0, 3)
-		task.wait(0.3)
-		result = KeCan.Cast(root.CFrame, target.id)
-	end
-	if result == "none" then
-		if moved then root.CFrame = origin end
-		KeCan.status = "Server không nhận lượt thả ké: " .. who
-		return
-	end
-	if result == "joined" then
-		KeCan.status = "Đang ké: " .. who
-	else
-		KeCan.status = "Chưa vào được cá của " .. who .. ", giữ phao câu tiếp"
-	end
-	KeCan.WaitEnd(target, result == "joined")
-	if moved and root.Parent then root.CFrame = origin end
-	if not Config.AutoKeCan then return end
-	task.wait(1.5) -- chờ server cộng EXP
-	if KeCan.ExpSnapshot() == before then
-		KeCan.noExp += 1
-	elseif result == "joined" then
-		KeCan.exp += 1
-	else
-		KeCan.own += 1
-	end
-end
-
-function KeCan.Start()
-	if KeCan.running then return end
-	KeCan.running = true
-	task.spawn(function()
-		while Config.AutoKeCan do
-			local ok, err = pcall(KeCan.Step)
-			if not ok then
-				KeCan.busy, KeCan.status = false, "Lỗi: " .. tostring(err)
-				warn("[KeCan] " .. tostring(err))
-				task.wait(2)
-			end
-			task.wait(0.3)
-		end
-		KeCan.running, KeCan.busy, KeCan.status = false, false, "Đang tắt"
-	end)
-end
-
 cachedChar = LocalPlayer.Character
 cachedHum = cachedChar and cachedChar:FindFirstChildOfClass("Humanoid")
 cachedHrp = cachedChar and cachedChar:FindFirstChild("HumanoidRootPart")
@@ -2603,7 +2423,7 @@ function BossState.IsPriorityActive(char, isMinigame)
 end
 
 function StepAutoTPPos(char)
-	if not Config.AutoTPPos or IsCheckingSacredBeast or IsBuyingSecretRod or KeCan.busy then
+	if not Config.AutoTPPos or IsCheckingSacredBeast or IsBuyingSecretRod then
 		return
 	end
 	if BossState.IsPriorityActive(char) then
@@ -2622,7 +2442,7 @@ function StepAutoTPPos(char)
 end
 
 function StepAutoFarmIsland(char)
-	if not Config.AutoFarmIsland or Config.AutoFarmMaterialBait or IsCheckingSacredBeast or IsBuyingSecretRod or KeCan.busy then
+	if not Config.AutoFarmIsland or Config.AutoFarmMaterialBait or IsCheckingSacredBeast or IsBuyingSecretRod then
 		return
 	end
 	if BossState.IsPriorityActive(char) then
@@ -2830,7 +2650,7 @@ end
 
 lastMatNotifyTick = 0
 function StepAutoFarmMaterialBait(char)
-	if not Config.AutoFarmMaterialBait or IsCheckingSacredBeast or IsBuyingSecretRod or KeCan.busy then
+	if not Config.AutoFarmMaterialBait or IsCheckingSacredBeast or IsBuyingSecretRod then
 		isMaterialFarmCastingAllowed = false
 		currentMaterialTargets = {}
 		return
@@ -3237,13 +3057,13 @@ function LockFishingBar()
 	if
 		not (
 			Config.AutoLockBar
+			or Config.AutoAssist
 			or Config.AutoCast
 			or Config.AutoMiniGame
 			or Config.AutoBoss
 			or Config.AutoSecretBoss
 			or Config.AutoVajra
 			or Config.AutoFarmIsland
-			or KeCan.busy
 		)
 	then
 		return
@@ -4503,7 +4323,7 @@ do
 		fmEv.OnClientEvent:Connect(function(fishData, rodData, sessionToken)
 			local isBossSession = BossState.inFight or (BossState.pendingTarget ~= nil and os.clock() <= BossState.pendingUntil)
 			local materialFilterActive = Config.AutoFarmMaterialBait and currentMaterialTargets and #currentMaterialTargets > 0
-			if not isBossSession and not KeCan.busy and (Config.FilterFishEnabled or materialFilterActive) and type(fishData) == "table" then
+			if not isBossSession and not Config.AutoAssist and (Config.FilterFishEnabled or materialFilterActive) and type(fishData) == "table" then
 				local rawFishName = tostring(fishData.FishName or fishData.Name or fishData.Fish or "")
 				if rawFishName == "" then
 					local progBar = FishingGui and FishingGui:FindFirstChild("ProgressionBar")
@@ -4806,7 +4626,6 @@ task.spawn(function()
 			or Config.AutoVajra
 			or Config.AutoFarmIsland
 			or (Config.AutoFarmMaterialBait and isMaterialFarmCastingAllowed)
-			or KeCan.busy
 		if not (activeSkill and isMinigame) then
 			skillSeqIndex = 1
 			pendingSkillKey = nil
@@ -4873,9 +4692,9 @@ task.spawn(function()
 	local wasMinigameActive = false
 	local ghostMinigameCheckTick = 0
 	while task.wait(0.08) do
-		if not (Config.AutoCast or Config.AutoMiniGame or Config.AutoBoss or Config.AutoSecretBoss
+		if not (Config.AutoAssist or Config.AutoCast or Config.AutoMiniGame or Config.AutoBoss or Config.AutoSecretBoss
 			or Config.AutoWhiteTigerTrial or Config.AutoVajra or Config.AutoFarmIsland
-			or Config.AutoFarmMaterialBait or Config.AutoTPPos or KeCan.busy) then
+			or Config.AutoFarmMaterialBait or Config.AutoTPPos) then
 			task.wait(0.4)
 			continue
 		end
@@ -4902,21 +4721,21 @@ task.spawn(function()
 		end
 		wasMinigameActive = isMinigame
 		local isMaterialFarmActive = Config.AutoFarmMaterialBait and isMaterialFarmCastingAllowed
-		local activeReel = Config.AutoCast
+		local activeReel = Config.AutoAssist
+			or Config.AutoCast
 			or Config.AutoMiniGame
 			or Config.AutoBoss
 			or Config.AutoSecretBoss
 			or Config.AutoVajra
 			or Config.AutoFarmIsland
 			or isMaterialFarmActive
-			or KeCan.busy
 		local activeCast = Config.AutoCast
 			or Config.AutoFarmIsland
 			or isMaterialFarmActive
 		if Config.AutoFarmMaterialBait and not isMaterialFarmCastingAllowed then
 			activeCast = false
 		end
-		if KeCan.busy then
+		if Config.AutoAssist then -- đang bật ké thì phần ké tự thả phao
 			activeCast = false
 		end
 		local needPauseForGive = IsGivingEventFish
@@ -9654,37 +9473,237 @@ end);
 
 	Tabs.Main:AddSection("Fishing")
 
-	do
-		Tabs.Main:AddToggle("AutoKeCanToggle", {
-			Title = "Auto Assist Fishing (EXP)",
-			Default = Config.AutoKeCan,
-			Callback = function(Value)
-				Config.AutoKeCan = Value
-				SaveConfig()
-				if Value then KeCan.Start() else KeCan.busy = false end
-			end,
-		})
+	Tabs.Main:AddToggle("AutoAssistToggle", {
+		Title = "Auto Assist Fishing (EXP)",
+		Default = Config.AutoAssist,
+		Callback = function(Value)
+			Config.AutoAssist = Value
+			SaveConfig()
+		end,
+	})
 
-		Tabs.Main:AddToggle("KeCanFlyToggle", {
-			Title = "Assist: Allow Flying",
-			Default = Config.KeCanFly,
-			Callback = function(Value)
-				Config.KeCanFly = Value
-				SaveConfig()
-			end,
-		})
+	-- ===== KÉ CÂU KHÔNG TELE =====
+	-- Lệnh thả câu gửi kèm một CFrame lên server. Ở đây gửi CFrame của người đang có cá,
+	-- nhân vật mình đứng yên. Vào được cá thì vòng lặp câu chính tự kéo.
+	;(function()
+		local JOIN_WAIT = 4 -- giây giữ phao chờ vào cá
+		local RETRY_AFTER = 30 -- giây trước khi thử lại con cá vừa hụt
+		local OFF_TEXT = "Ké câu: đang tắt"
+		local statusLabel = Tabs.Main:AddStatus(OFF_TEXT)
+		local failedAt = {} -- [FishID] = lúc thử hụt
+		local joined, missed = 0, 0
+		local keName, lastFight = nil, 0
+		local lastMiss = nil -- lý do hụt gần nhất, để biết server có chặn không
 
-		-- chạy ngầm, chỉ hiện một dòng trạng thái trong menu
-		local info = Tabs.Main:AddStatus("")
-		info.TextWrapped = true
-		task.spawn(function()
-			while not Fluent.Unloaded and info.Parent do
-				info.Text = string.format("%s (%d người có cá)\nKé có EXP: %d | Cá riêng: %d | Không EXP: %d",
-					KeCan.status, KeCan.count, KeCan.exp, KeCan.own, KeCan.noExp)
+		local function show(text)
+			text = text .. "\nĐã vào: " .. joined .. " | Hụt: " .. missed
+			if statusLabel.Text ~= text then statusLabel.Text = text end
+		end
+
+		local function fishIdOf(player)
+			local id = tostring(player:GetAttribute("FishID") or "")
+			if id == "" or id == "0" then return nil end
+			return id
+		end
+
+		-- người ở xa có thể chưa được game tải, khi đó lấy pivot của nhân vật
+		local function cframeOf(player)
+			local char = player.Character
+			if not char then return nil end
+			local root = char:FindFirstChild("HumanoidRootPart")
+			if root then return root.CFrame end
+			local ok, pivot = pcall(function() return char:GetPivot() end)
+			if ok and pivot.Position.Magnitude > 1 then return pivot end
+			return nil
+		end
+
+		-- chọn người gần nhất đang có cá mà chưa hụt gần đây
+		local function pickTarget(myPos)
+			local best, bestId, bestCF
+			local bestDist, total = math.huge, 0
+			for _, player in ipairs(Players:GetPlayers()) do
+				local id = player ~= LocalPlayer and fishIdOf(player)
+				if id then
+					total = total + 1
+					local cf = cframeOf(player)
+					if cf and os.clock() - (failedAt[id] or -RETRY_AFTER) >= RETRY_AFTER then
+						local dist = (cf.Position - myPos).Magnitude
+						if dist < bestDist then
+							best, bestId, bestCF, bestDist = player, id, cf, dist
+						end
+					end
+				end
+			end
+			return best, bestId, bestCF, total
+		end
+
+		local function retract(char, root)
+			if char:GetAttribute("Fishing") then
+				pcall(function() FishingEvent:FireServer(root.CFrame) end)
+				task.wait(0.4)
+			end
+		end
+
+		local function step()
+			local char = LocalPlayer.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not root or (hum and hum.Health <= 0) then return end
+
+			if fishIdOf(LocalPlayer) then -- đang kéo, vòng lặp câu chính lo phần này
+				lastFight = os.clock()
+				return show(keName and ("Đang ké cá của " .. keName) or "Đang kéo cá")
+			end
+			keName = nil
+			if os.clock() - lastFight < 0.8 then return end -- chờ game đóng lượt câu cũ
+
+			if Config.AutoFarmMaterialBait or IsCheckingSacredBeast or IsBuyingSecretRod or IsGivingEventFish
+				or (Config.AutoGiveEventFish and HasPendingEventFish and HasPendingEventFish())
+				or BossState.IsPriorityActive(char, FishingGui and FishingGui.Visible) then
+				return show("Tạm dừng: đang làm việc khác")
+			end
+			if char:GetAttribute("Type") ~= "Fishing Rod" then
+				pcall(function() ToggleHotbar:InvokeServer("1") end)
 				task.wait(0.5)
+				return
+			end
+
+			local target, id, cf, total = pickTarget(root.Position)
+			if not target then
+				return show("Chờ: " .. total .. " người có cá" .. (lastMiss and (" (" .. lastMiss .. ")") or ""))
+			end
+
+			retract(char, root)
+			show("Đang thả phao chỗ " .. target.Name)
+			pcall(function() FishingEvent:FireServer(cf) end)
+
+			local started, accepted = os.clock(), false
+			repeat
+				task.wait(0.1)
+				accepted = accepted or char:GetAttribute("Fishing") == true
+			until fishIdOf(LocalPlayer) or fishIdOf(target) ~= id
+				or os.clock() - started >= JOIN_WAIT or not Config.AutoAssist
+
+			local mine = fishIdOf(LocalPlayer)
+			if mine then
+				lastFight = os.clock()
+				if mine == id then
+					joined, keName, lastMiss = joined + 1, target.Name, nil
+				end
+				return
+			end
+			if Config.AutoAssist and fishIdOf(target) == id then
+				missed = missed + 1
+				failedAt[id] = os.clock()
+				lastMiss = accepted and "phao ra nhưng không vào" or "server không nhận phao xa"
+				show("Hụt " .. target.Name .. ": " .. lastMiss)
+				task.wait(1) -- để kịp đọc
+			end
+			retract(char, root)
+		end
+
+		task.spawn(function()
+			while not Fluent.Unloaded do
+				task.wait(0.2)
+				if Config.AutoAssist then
+					local ok, err = pcall(step)
+					if not ok then
+						warn("[StarIce] Ké câu lỗi: " .. tostring(err))
+						task.wait(2)
+					end
+				else
+					keName = nil
+					if statusLabel.Text ~= OFF_TEXT then statusLabel.Text = OFF_TEXT end
+				end
+			end
+		end)
+	end)()
+
+
+	local GlobalFishingMonitorGui = nil
+	local GlobalFishingMonitorRunning = false
+	local function StartGlobalFishingMonitor()
+		if GlobalFishingMonitorGui then GlobalFishingMonitorGui:Destroy() end
+		local Players = game:GetService("Players")
+		local LocalPlayer = Players.LocalPlayer
+		local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "GlobalFishingMonitor"
+		gui.ResetOnSpawn = false
+		gui.Parent = PlayerGui
+		GlobalFishingMonitorGui = gui
+		GlobalFishingMonitorRunning = true
+
+		local panel = Instance.new("Frame")
+		panel.Size = UDim2.fromOffset(310, 285)
+		panel.Position = UDim2.new(1, -325, 0, 90)
+		panel.BackgroundColor3 = Color3.fromRGB(20, 25, 38)
+		panel.BorderSizePixel = 0
+		panel.Parent = gui
+		Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+
+		local function makeLabel(text, pos, size, color, font, textSize)
+			local obj = Instance.new("TextLabel")
+			obj.BackgroundTransparency = 1
+			obj.Position = pos
+			obj.Size = size
+			obj.Text = text
+			obj.TextColor3 = color
+			obj.Font = font or Enum.Font.Gotham
+			obj.TextSize = textSize or 12
+			obj.TextXAlignment = Enum.TextXAlignment.Left
+			obj.TextYAlignment = Enum.TextYAlignment.Top
+			obj.Parent = panel
+			return obj
+		end
+
+		makeLabel("GLOBAL FISHING MONITOR", UDim2.fromOffset(10, 9), UDim2.new(1, -20, 0, 24), Color3.fromRGB(120, 220, 255), Enum.Font.GothamBold, 14)
+		local count = makeLabel("Dang quet...", UDim2.fromOffset(10, 38), UDim2.new(1, -20, 0, 20), Color3.fromRGB(140, 255, 170), Enum.Font.GothamBold, 12)
+		makeLabel("Nguon: trang thai duoc replicate (neu co)", UDim2.fromOffset(10, 60), UDim2.new(1, -20, 0, 30), Color3.fromRGB(180, 190, 205), Enum.Font.Gotham, 9)
+		local list = makeLabel("", UDim2.fromOffset(10, 94), UDim2.new(1, -20, 1, -130), Color3.fromRGB(240, 243, 250), Enum.Font.Gotham, 12)
+		list.TextWrapped = true
+		makeLabel("READ-ONLY • Khong tu dong tham gia/trao EXP", UDim2.new(0, 10, 1, -25), UDim2.new(1, -20, 0, 18), Color3.fromRGB(160, 170, 185), Enum.Font.Gotham, 9)
+
+		local function hasFishId(player)
+			local fishId = player:GetAttribute("FishID")
+			return fishId ~= nil and tostring(fishId) ~= "" and tostring(fishId) ~= "0"
+		end
+		local function isFishing(player)
+			local character = player.Character
+			local charFlag = character and character:GetAttribute("Fishing") == true
+			return charFlag or hasFishId(player), charFlag and "Fishing" or (hasFishId(player) and "FishID" or nil)
+		end
+		local function refresh()
+			local rows = {}
+			local total = #Players:GetPlayers()
+			for _, player in ipairs(Players:GetPlayers()) do
+				local active, source = isFishing(player)
+				if active then table.insert(rows, string.format("%s (@%s) [%s]", player.DisplayName, player.Name, source)) end
+			end
+			table.sort(rows, function(a, b) return a:lower() < b:lower() end)
+			count.Text = string.format("DANG CAU: %d / %d NGUOI", #rows, total)
+			list.Text = #rows > 0 and table.concat(rows, "\
+") or "Chua thay trang thai cau ca duoc replicate."
+		end
+		task.spawn(function()
+			while GlobalFishingMonitorRunning and gui.Parent do
+				refresh()
+				task.wait(0.2)
 			end
 		end)
 	end
+	local function StopGlobalFishingMonitor()
+		GlobalFishingMonitorRunning = false
+		if GlobalFishingMonitorGui then GlobalFishingMonitorGui:Destroy(); GlobalFishingMonitorGui = nil end
+	end
+
+	Tabs.Main:AddToggle("GlobalFishingMonitorToggle", {
+		Title = "Global Auto EXP Monitor (Read-Only)",
+		Default = false,
+		Callback = function(Value)
+			if Value then StartGlobalFishingMonitor() else StopGlobalFishingMonitor() end
+		end,
+	})
 
 	Tabs.Main:AddToggle("AutoCastToggle", {
 		Title = "Auto Cast",
